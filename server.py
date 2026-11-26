@@ -1070,6 +1070,14 @@ def ruta_fallo(fuente, ruta, error):
         s["msg"] = f"En pausa {espera // 60} min tras {s['fallos']} fallos · " + s["msg"]
 
 
+class EnEspera(list):
+    """Resultado vacío de una ruta que no consultó porque no le tocaba (reparte su cupo o su ritmo): lleva un mensaje
+    para el panel en lugar de «0 leídos»."""
+    def __init__(self, msg):
+        super().__init__()
+        self.msg = msg
+
+
 class RutaInactiva(RuntimeError):
     """Una ruta que no se usa por un motivo esperado (pausa, sin clave…), con el motivo para mostrarlo en el panel."""
 
@@ -1192,7 +1200,7 @@ def ejecutar_rutas(fuente, rutas, rango=None):
             ruta_fallo(fuente, nombre, e)
             return "error", None
         try:
-            ruta_ok(fuente, nombre, f"{len(r)} leídos")
+            ruta_ok(fuente, nombre, r.msg if isinstance(r, EnEspera) else f"{len(r)} leídos")
             return "ok", r
         except Exception as e:
             ruta_fallo(fuente, nombre, e)
@@ -1938,6 +1946,9 @@ class LimiteX(RuntimeError):
     """X limitó las búsquedas de la cuenta de RSSHub (429 / rate limit): hay que dejarla descansar."""
 
 
+_RSSHUB_ULT = {"n": 0}
+
+
 def _pausa_rsshub():
     """Hasta cuándo RSSHub está en pausa por límite de X (compartido con el recuperador, que corre aparte)."""
     with _db_lock, db() as con:
@@ -2016,7 +2027,9 @@ def x_rsshub(rango=None):
     nitter_ok = SALUD.get("X", {}).get("Nitter (varias instancias)", {}).get("ok") is True
     cada = cfg.get("intervalo_con_nitter_min", 20) if nitter_ok else cfg.get("intervalo_min", 10)
     if r and ahora() - datetime.fromisoformat(r[0]) < timedelta(minutes=cada):
-        return []
+        prox = datetime.fromisoformat(r[0]) + timedelta(minutes=cada)
+        return EnEspera(f"{_RSSHUB_ULT.get('n', 0)} tuits en su última consulta · la próxima a las "
+                        f"{prox.astimezone(LIMA):%H:%M} (cada {cada} min)")
     _guardar_marca("x_rsshub_ultima", iso(ahora()))
     oficiales = {h.lower(): b for h, b in cuentas("x").items()}
     out, errores = [], []
@@ -2038,6 +2051,7 @@ def x_rsshub(rango=None):
     if errores and len(errores) == len(consultas):
         raise RuntimeError(f"RSSHub no respondió ({errores[0]})")
     out = list({o["id"]: o for o in out}.values())  # un tuit puede salir en dos consultas
+    _RSSHUB_ULT["n"] = len(out)
     print(f"  X · RSSHub: {len(out)} tuits en {len(consultas)} consultas", flush=True)
     return out
 
