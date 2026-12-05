@@ -9073,7 +9073,7 @@ def _filas_avisos_wfs():
                 if str(r[0]).isdigit()]
     ultimo = max(nros) if nros else CONFIG.get("fen", {}).get("aviso_inicio", 490)
     filas, vacios = [], 0
-    for nro in range(max(1, ultimo - 6), ultimo + 40):
+    for nro in range(max(1, ultimo - 6), ultimo + 60):
         try:
             feats = _wfs_aviso(f"{nro}_1_{anio}", "nro_aviso,cod_fen,fech_ini,fech_fin")
         except Exception as e:  # una consulta lenta no corta la búsqueda de los demás números
@@ -9081,7 +9081,7 @@ def _filas_avisos_wfs():
             continue
         if not feats:
             vacios += 1
-            if vacios >= 4 and nro > ultimo:
+            if vacios >= 15 and nro > ultimo:  # los números tienen huecos (avisos anulados o vencidos)
                 break
             continue
         vacios = 0
