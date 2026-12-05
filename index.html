@@ -61,7 +61,7 @@ body[data-vista="fen"] .grid{display:none}
 .fen-ctl{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}
 .fen-ctl select,.fen-ctl input{max-width:100%}
 #fen-ley-lluvia .sw{display:inline-block;width:14px;height:10px;border-radius:2px;margin:0 3px 0 10px;vertical-align:middle;border:1px solid var(--line)}
-.fen-pop{min-width:250px;max-width:300px;font-size:12px}.fen-pop b{font-weight:600}.fen-pop table{border-collapse:collapse;width:100%;margin:4px 0}.fen-pop td{padding:1px 4px}.fen-pop td:last-child{text-align:right;font-variant-numeric:tabular-nums}
+.fen-pop{min-width:250px;max-width:300px;font-size:12px;max-height:380px;overflow:auto}.fen-pop b{font-weight:600}.fen-pop table{border-collapse:collapse;width:100%;margin:4px 0}.fen-pop td{padding:1px 4px}.fen-pop td:last-child{text-align:right;font-variant-numeric:tabular-nums}
 .fen-leyenda img{max-width:100%;background:#fff;border-radius:4px;margin-top:6px}
 @media (max-width:640px){#fen-mapa{height:60vh}.fen-k{font-size:22px}}
 .casos-f{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:10px}.casos-f button.on{background:var(--acc);color:#fff;border-color:var(--acc)}
@@ -250,7 +250,7 @@ body.lector .solo-admin,body.lector #fuentes button,body.lector .hist-card{displ
     <div class="card">
       <h2>Mapa del Perú · lluvias y peligros</h2>
       <div class="fen-ctl">
-        <label>Ver <select id="fen-lluvia"><option value="">Solo límites</option>
+        <label>Ver <select id="fen-lluvia"><option value="riesgo" selected>Riesgo operativo FEN (índice propio)</option><option value="">Solo límites</option>
           <optgroup label="Hecho · lluvia observada (modelo)"><option value="clase">Lluvia irregular ahora (clase)</option><option value="pct72">72 h · % de lo normal</option>
           <option value="h24">Últimas 24 h (mm)</option><option value="h72">Últimas 72 h (mm)</option><option value="d7">Últimos 7 días (mm)</option></optgroup>
           <optgroup label="Predicción"><option value="aviso0">Avisos SENAMHI · hoy</option><option value="aviso1">Avisos SENAMHI · mañana</option><option value="aviso2">Avisos SENAMHI · pasado mañana</option>
@@ -268,6 +268,13 @@ body.lector .solo-admin,body.lector #fuentes button,body.lector .hist-card{displ
       <div class="fen-ctl" id="fen-dia-ctl" hidden><label style="flex:1;min-width:220px">Día <input type="range" id="fen-dia" min="0" max="0" value="0" style="width:100%" aria-label="Día del histórico"></label><b id="fen-dia-txt"></b></div>
       <div id="fen-mapa" role="region" aria-label="Mapa del Perú"></div>
       <div id="fen-ley-lluvia" class="sub" style="margin-top:6px"></div>
+      <details class="sub" style="margin-top:6px"><summary>¿Cómo se calcula el riesgo operativo FEN?</summary>
+        <p><b>Riesgo = 100 × Amenaza × (0,4 + 0,6 × Exposición) × (0,8 + 0,4 × Vulnerabilidad)</b>, de 0 a 100. Clases: Bajo (&lt;15), Medio (15–35), Alto (35–60) y Muy alto (60 o más).</p>
+        <p><b>Amenaza</b> (0–1): combina lo que ocurre y lo que viene en la provincia. Cada componente tiene una intensidad y un peso según su certeza, y se suman como probabilidades independientes: A = 1 − Π(1 − peso × intensidad).
+        Componentes: lluvia observada fuera de lo normal (Hecho, peso 1), hechos reportados en 72 h (INDECI, noticias, X; Hecho, peso 1), avisos de SENAMHI de hoy y mañana y peligro de huaicos a 24–72 h (Predicción oficial, peso 0,85, ajustados por la parte de la provincia cubierta), caudal pronosticado de ríos (Predicción de modelo, peso 0,8) y Niño costero en curso para la costa norte (Proyección, peso 0,5).</p>
+        <p><b>Exposición</b> (0–1): dónde una afectación golpea más la operación. Hoy es el rango de la población provincial (INEI); al cargar los puntos de atención de las entidades (SBS) pasa a 60 % puntos de atención y 40 % población.
+        <b>Vulnerabilidad</b> (0–1): mitad IDH 2019 (menos desarrollo, más vulnerable) y mitad pobreza total; modula el riesgo ±20 %.</p>
+        <p>Una provincia sin amenaza queda en riesgo 0 aunque esté muy expuesta; una amenaza alta en una provincia poco poblada da un riesgo medio. Fuentes de población, IDH y pobreza: base pública jmcastagnetto/ubigeo-peru-aumentado (INEI, PNUD).</p></details>
       <div id="fen-avisos" style="margin-top:12px"></div>
       <div id="fen-hechos-lista" style="margin-top:14px"></div>
       <div class="fen-ctl" style="margin-top:10px"><label style="flex:1;min-width:220px">Ubicar un texto <input id="fen-txt" style="width:100%" placeholder="Ej.: huaico en Chosica, se inundó la agencia de Sullana"></label><button id="fen-ubicar">Ubicar</button></div>
@@ -500,7 +507,7 @@ async function iniciarMapaFen(){if(FMAP){setTimeout(()=>FMAP.invalidateSize(),0)
     onEachFeature:(ft,ly)=>ly.on('click',()=>abrirZonaFen(ft,ly))}).addTo(FMAP);
   $('#fen-lluvia').onchange=()=>{if($('#fen-lluvia').value==='dia')cargarDia();else pintarLluvia()};
   $('#fen-dia').oninput=()=>{clearTimeout(FDIA_T);FDIA_T=setTimeout(cargarDia,250)};
-  cargarLluvia();cargarPred();cargarHechos();$('#fen-rios').onchange=pintarRios;$('#fen-hechos').onchange=pintarHechos;$('#fen-hechos-h').onchange=cargarHechos;
+  cargarLluvia();cargarPred();cargarHechos();cargarRiesgo();$('#fen-rios').onchange=pintarRios;$('#fen-hechos').onchange=pintarHechos;$('#fen-hechos-h').onchange=cargarHechos;
   const sel=$('#fen-capa');sel.innerHTML='<option value="">Ninguna</option>'+Object.entries(FEN.capas_senamhi).map(([k,c])=>`<option value="${esc(k)}">${esc(c.titulo)}</option>`).join('');
   sel.onchange=capaFen;$('#fen-hor').onchange=capaFen;$('#fen-op').oninput=()=>FWMS&&FWMS.setOpacity($('#fen-op').value/100);
   $('#fen-ubicar').onclick=async()=>{const t=$('#fen-txt').value.trim();if(!t)return;
@@ -510,6 +517,15 @@ async function iniciarMapaFen(){if(FMAP){setTimeout(()=>FMAP.invalidateSize(),0)
     const ubs=new Set(L_.map(z=>z.ubigeo.slice(0,4)));const feats=prov.features.filter(f=>ubs.has(f.properties.u)||L_.some(z=>z.nivel==='depa'&&f.properties.u.startsWith(z.ubigeo)));
     if(feats.length){FMARCA=L.geoJSON({type:'FeatureCollection',features:feats},{style:{color:getComputedStyle(document.documentElement).getPropertyValue('--acc').trim()||'#2a78d6',weight:2.5,fillOpacity:.15},interactive:false}).addTo(FMAP);FMAP.fitBounds(FMARCA.getBounds(),{maxZoom:9,padding:[20,20]})}};
   $('#fen-txt').onkeydown=e=>{if(e.key==='Enter')$('#fen-ubicar').click()}}
+// --- Índice de riesgo operativo FEN (metodología propia)
+let FRIESGO=null;
+const COL_RIESGO={Bajo:'#fee6ce',Medio:'#fdae6b',Alto:'#e6550d','Muy alto':'#7f2704'};
+async function cargarRiesgo(){try{FRIESGO=await fetch('/api/fen/riesgo').then(r=>r.json())}catch(e){return}pintarLluvia()}
+function valorRiesgo(ub){const r=FRIESGO&&FRIESGO.provincias[ub];if(!r||r.riesgo<=0)return null;return {c:COL_RIESGO[r.clase],t:`Riesgo ${r.riesgo} · ${r.clase}`}}
+function riesgoZonaHTML(ub){const r=FRIESGO&&FRIESGO.provincias[ub];if(!r)return '';
+  return `<div style="margin-top:6px;padding:6px;border-radius:6px;background:var(--chip)"><b>Riesgo operativo FEN: ${r.riesgo}</b> · <b style="color:${COL_RIESGO[r.clase]==='#fee6ce'?'var(--ink2)':COL_RIESGO[r.clase]}">${esc(r.clase)}</b>
+    <div class="sub">Amenaza ${r.amenaza} · exposición ${r.exposicion} · vulnerabilidad ${r.vulnerabilidad}${r.poblacion?' · '+fmt(r.poblacion)+' hab.':''}</div>
+    ${r.componentes.length?`<table>${r.componentes.map(c=>`<tr><td><span class="fen-tag" style="margin:0 4px 0 0">${esc(c.etiqueta)}</span>${esc(c.nombre)}<div class="sub">${esc(c.detalle)}</div></td><td>${c.intensidad}</td></tr>`).join('')}</table>`:'<div class="sub">Sin amenaza activa.</div>'}</div>`}
 // --- F4: hechos (INDECI, noticias y X) ubicados, con certeza
 let FHECHOS=null,FHLAYER=null;
 const COL_CERT={Rumor:'#bdbdbd',Reportado:'#9e9ac8',Corroborado:'#6a51a3',Confirmado:'#3f007d'},ORD_CERT=['Rumor','Reportado','Corroborado','Confirmado'];
@@ -572,11 +588,12 @@ const COL_CLASE={Moderada:'#9ecae1',Fuerte:'#4292c6',Extrema:'#08306b'};
 const DIV=[['#a6611a',0,50],['#dfc27d',50,80],[null,80,125],['#80cdc1',125,200],['#35978f',200,300],['#01665e',300,1e9]];
 function colMm(v){if(v==null||v<CORTES_MM[0])return null;let i=0;while(i<CORTES_MM.length-1&&v>=CORTES_MM[i+1])i++;return AZUL[i]}
 function colPct(v){if(v==null)return null;const d=DIV.find(([,a,b])=>v>=a&&v<b);return d?d[0]:null}
-function valorLluvia(ub,modo){if(modo.startsWith('aviso')||modo.startsWith('hua:'))return valorPred(ub,modo);if(modo==='dia'){const d=FDIA&&FDIA.provincias[ub];return d?(d.clase!=='Normal'?{c:COL_CLASE[d.clase],t:d.mm+' mm · '+d.clase}:{c:colMm(d.mm),t:d.mm+' mm'}):null}
+function valorLluvia(ub,modo){if(modo==='riesgo')return valorRiesgo(ub);if(modo.startsWith('aviso')||modo.startsWith('hua:'))return valorPred(ub,modo);if(modo==='dia'){const d=FDIA&&FDIA.provincias[ub];return d?(d.clase!=='Normal'?{c:COL_CLASE[d.clase],t:d.mm+' mm · '+d.clase}:{c:colMm(d.mm),t:d.mm+' mm'}):null}
   const p=FLLUV&&FLLUV.provincias[ub];if(!p)return null;
   if(modo==='clase')return {c:COL_CLASE[p.clase]||null,t:p.clase};if(modo==='pct72')return {c:colPct(p.pct72),t:p.pct72==null?'mes normalmente seco: sin %':p.pct72+' %'};return {c:colMm(p[modo]),t:(p[modo]??'—')+' mm'}}
 function leyendaLluvia(modo){const el=$('#fen-ley-lluvia');if(!modo){el.innerHTML='';return}
   if(modo.startsWith('aviso')||modo.startsWith('hua:')){el.innerHTML=leyendaPred(modo);return}
+  if(modo==='riesgo'){el.innerHTML=`<span class="fen-tag" style="margin:0 6px 0 0">Índice propio</span>Riesgo operativo FEN:`+Object.entries(COL_RIESGO).map(([k,c])=>`<span class="sw" style="background:${c}"></span>${esc(k)}`).join('')+` · sin color: sin amenaza activa. Exposición: ${esc(FRIESGO?.exposicion_fuente||'')}.`;return}
   const sw=(c,t)=>`<span class="sw" style="background:${c}"></span>${esc(t)}`;
   let h=modo==='clase'?'Lluvia irregular:'+Object.entries(COL_CLASE).map(([k,c])=>sw(c,k)).join('')+' · sin color: normal'
     :modo==='pct72'?'Lluvia de 72 h frente a lo normal:'+DIV.filter(d=>d[0]).map(([c,a,b])=>sw(c,b>1e8?'más de '+a+' %':a+'–'+b+' %')).join('')+' · sin color: 80–125 % o meses normalmente secos'
@@ -603,6 +620,7 @@ async function abrirZonaFen(ft,ly){ly.bindPopup('<span class="sub">Cargando…</
   if(z.error){ly.setPopupContent(esc(z.error));return}
   const a=z.ahora||{},reg=z.zona.region||'';
   ly.setPopupContent(`<div class="fen-pop"><b style="font-size:14px">${esc(z.zona.nombre)}</b> <span class="sub">${esc(z.zona.departamento)} · ${esc(reg)}</span>
+    ${riesgoZonaHTML(ft.properties.u)}
     <div style="margin-top:6px"><span class="fen-tag" style="margin:0">Hecho · modelo</span>${a.clase&&a.clase!=='Normal'?` <b>${esc(a.clase)}</b>`:''}</div>
     <table><tr><td>Últimas 24 h</td><td>${a.h24??'—'} mm</td></tr><tr><td>Últimas 72 h</td><td>${a.h72??'—'} mm${a.pct72!=null?' ('+a.pct72+' % de lo normal)':a.h72?' (mes en que normalmente casi no llueve)':''}</td></tr><tr><td>Últimos 7 días</td><td>${a.d7??'—'} mm</td></tr></table>
     ${a.motivo?`<div class="sub">${esc(a.motivo)}</div>`:''}

@@ -372,3 +372,55 @@ CREATE INDEX idx_hechos ON hechos_fen (ubigeo, fecha);
 2. ¿Qué **zonas priorizar**? Por defecto: Tumbes, Piura, Lambayeque, La Libertad, Áncash, Lima (cuencas del Rímac, Chillón y Lurín), Ica y Arequipa.
 3. ¿Los avisos FEN van al **mismo canal del celular** o a uno aparte?
 4. ¿Qué **umbrales** prefieres? Los de la sección 5.3 son una propuesta inicial.
+
+---
+
+## 16. Índice de riesgo operativo FEN por provincia (metodología implementada)
+
+Es la vista por defecto del mapa. Combina amenaza, exposición y vulnerabilidad en un número de 0 a 100 por provincia.
+
+**Riesgo = 100 × Amenaza × (0,4 + 0,6 × Exposición) × (0,8 + 0,4 × Vulnerabilidad)**
+
+### Amenaza (0 a 1)
+
+Cada componente tiene una intensidad *c* (0 a 1) y un peso *w* según su certeza. Se combinan como probabilidades independientes:
+
+**A = 1 − Π(1 − w·c)**
+
+| Componente | Etiqueta | w | Intensidad c |
+|---|---|---|---|
+| Lluvia observada fuera de lo normal | Hecho · modelo | 1,0 | Moderada 0,35 · Fuerte 0,6 · Extrema 0,85 |
+| Hechos de las últimas 72 h | Hecho | 1,0 | Confirmado 0,8 (+0,05 por cada otro, tope 0,95) · Corroborado 0,6 · Reportado 0,45 · Rumor 0,15 |
+| Aviso SENAMHI de hoy o mañana | Predicción | 0,85 | Amarillo 0,3 · Naranja 0,6 · Rojo 0,85, multiplicado por (0,5 + 0,5 × % de distritos cubiertos) |
+| Peligro de huaicos a 24, 48 o 72 h | Predicción | 0,85 | Moderado 0,4 · Alto 0,7 · Muy alto 0,9, multiplicado por la cobertura y por un descuento por horizonte (1 / 0,9 / 0,8) |
+| Caudal de río pronosticado (GloFAS) | Predicción · modelo | 0,8 | Sobre su P90 0,3 · P95 0,6 · P99 0,9 |
+| Niño costero en curso | Proyección | 0,5 | Solo para la costa de Tumbes, Piura, Lambayeque, La Libertad y Áncash: ICEN extraordinario 0,6; ICEN fuerte o ENFEN en alerta 0,5 |
+
+### Exposición (0 a 1)
+
+- **Mientras no se cargue el archivo de la SBS:** rango percentil de la población provincial (INEI).
+- **Con la exposición de la SBS:** 0,6 × rango de puntos de atención + 0,4 × rango de población.
+
+### Vulnerabilidad (0 a 1)
+
+- 0,5 × (1 − rango del IDH 2019) + 0,5 × rango de la pobreza total.
+- Modula el riesgo en ±20 %.
+
+### Clases
+
+| Clase | Riesgo |
+|---|---|
+| Bajo | menos de 15 |
+| Medio | 15 a 35 |
+| Alto | 35 a 60 |
+| Muy alto | 60 o más |
+
+### Fuentes de exposición y vulnerabilidad
+
+Base pública jmcastagnetto/ubigeo-peru-aumentado (MIT), con datos de INEI y PNUD, guardada en `static/geo/exposicion_base.json`.
+
+### Cómo leerlo
+
+- Sin amenaza activa, el riesgo es 0 aunque la provincia esté muy expuesta.
+- La exposición nunca anula una amenaza: el factor mínimo es 0,4.
+- El panel de cada provincia muestra el desglose por componente, cada uno con su etiqueta (Hecho, Predicción o Proyección).

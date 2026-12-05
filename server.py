@@ -9494,6 +9494,111 @@ def fen_hechos(horas=72):
     return {"hechos": hechos, "horas": horas, "certezas": CERTEZAS_FEN}
 
 
+# ---------------- FEN · Índice de riesgo operativo FEN por provincia (metodología propia; ver docs/DISENO-FEN-LLUVIAS.md) --
+# Riesgo = 100 × Amenaza × (0,4 + 0,6 × Exposición) × (0,8 + 0,4 × Vulnerabilidad)
+#   Amenaza (0-1): unión probabilística de componentes, cada uno con su intensidad c y un peso de certeza w:
+#                  A = 1 − Π(1 − w·c). Hechos pesan 1; predicciones oficiales 0,85; modelos 0,8; proyección 0,5.
+#   Exposición (0-1): rango percentil de la población provincial (INEI) mientras no se cargue la exposición de la SBS;
+#                  con ella: 0,6 × rango de puntos de atención + 0,4 × rango de población.
+#   Vulnerabilidad (0-1): 0,5 × (1 − rango del IDH 2019) + 0,5 × rango de la pobreza total.
+EXPO_BASE = {}
+_RIESGO = {"t": 0, "datos": None}
+CLASES_RIESGO = [(60, "Muy alto"), (35, "Alto"), (15, "Medio"), (0, "Bajo")]
+COSTA_NORTE_DEP = {"24", "20", "14", "13", "02"}  # Tumbes, Piura, Lambayeque, La Libertad, Áncash
+
+
+def cargar_exposicion_base():
+    try:
+        with open(os.path.join(DIR_STATIC, "geo", "exposicion_base.json"), encoding="utf-8") as f:
+            EXPO_BASE.update(json.load(f))
+    except (OSError, ValueError):
+        print("  FEN: falta static/geo/exposicion_base.json", flush=True)
+
+
+def _rangos(valores):
+    """{clave: rango percentil 0-1} (empates promediados); ignora None."""
+    xs = sorted((v, k) for k, v in valores.items() if v is not None)
+    n = len(xs)
+    return {k: (i / (n - 1) if n > 1 else 1.0) for i, (v, k) in enumerate(xs)}
+
+
+def indice_fen(forzar=False):
+    if not forzar and _RIESGO["datos"] and time.time() - _RIESGO["t"] < 300:
+        return _RIESGO["datos"]
+    provs = [u for u, z in ZONAS.items() if z["nivel"] == "prov"]
+    with _db_lock, db() as con:
+        _tabla_lluvia(con)
+        lluvia = {r[0]: (r[1], r[2]) for r in con.execute("SELECT ubigeo, clase, motivo FROM lluvia_ahora")}
+        con.execute("CREATE TABLE IF NOT EXISTS exposicion (ubigeo TEXT, entidad TEXT, tipo_punto TEXT, cantidad INTEGER, "
+                    "fecha_corte TEXT, PRIMARY KEY (ubigeo, entidad, tipo_punto))")
+        puntos = {r[0]: r[1] for r in con.execute("SELECT substr(ubigeo, 1, 4), SUM(cantidad) FROM exposicion GROUP BY 1")}
+    pred, hechos, proy = fen_prediccion(), fen_hechos(72)["hechos"], fen_resumen()
+    hoy, manana = [(ahora().astimezone(LIMA).date() + timedelta(days=k)).isoformat() for k in (0, 1)]
+    r_pob = _rangos({u: (EXPO_BASE.get(u) or {}).get("poblacion") for u in provs})
+    r_pts = _rangos({u: puntos.get(u) for u in provs}) if puntos else {}
+    r_idh = _rangos({u: (EXPO_BASE.get(u) or {}).get("idh") for u in provs})
+    r_pob_ = _rangos({u: (EXPO_BASE.get(u) or {}).get("pobreza") for u in provs})
+    icen = (proy.get("icen") or {}).get("ultimo") or {}
+    enfen = (proy.get("enfen") or {}).get("estado") or ""
+    proy_c = 0.6 if icen.get("categoria") == "Cálida extraordinaria" else \
+        0.5 if icen.get("categoria") == "Cálida fuerte" or "Alerta de El Niño" in enfen else 0.0
+    rios_p = {}
+    for r in pred["rios"]:
+        if r.get("nivel"):
+            rios_p.setdefault(r["provincia"], []).append(r)
+    hec_p = {}
+    for h in hechos:
+        hec_p.setdefault(h["ubigeo"][:4], []).append(h)
+    out = {}
+    for u in provs:
+        z, comps = ZONAS[u], []
+        clase, motivo = lluvia.get(u, ("Normal", ""))
+        c = {"Moderada": .35, "Fuerte": .6, "Extrema": .85}.get(clase, 0)
+        if c:
+            comps.append(("Lluvia observada", "Hecho · modelo", c, 1.0, f"{clase}: {motivo}"))
+        pp = pred["por_provincia"].get(u, {})
+        av = [pp.get("avisos", {}).get(d) for d in (hoy, manana)]
+        av = max((a for a in av if a), key=lambda a: a["nivel"], default=None)
+        if av:
+            c = {2: .3, 3: .6, 4: .85}.get(av["nivel"], 0) * (0.5 + 0.5 * av["pct"] / 100)
+            comps.append(("Aviso SENAMHI (hoy o mañana)", "Predicción", c, .85,
+                          f"Aviso {av['aviso']} {COLOR_AVISO.get(av['nivel'], '')} en el {av['pct']} % de sus distritos"))
+        hz = [(h, v) for h, v in pp.get("huaicos", {}).items()]
+        if hz:
+            desc = {"24 h": 1.0, "48 h": .9, "72 h": .8}
+            h, v = max(hz, key=lambda x: {2: .4, 3: .7, 4: .9}.get(x[1]["nivel"], 0) * desc.get(x[0], .8))
+            c = {2: .4, 3: .7, 4: .9}.get(v["nivel"], 0) * desc.get(h, .8) * (0.5 + 0.5 * v["pct"] / 100)
+            comps.append(("Peligro de huaicos", "Predicción", c, .85, f"{TXT_HUAICO.get(v['nivel'])} a {h} en el {v['pct']} % de sus distritos"))
+        if u in rios_p:
+            r = max(rios_p[u], key=lambda r: r["nivel"])
+            comps.append(("Caudal de río", "Predicción · modelo", {1: .3, 2: .6, 3: .9}[r["nivel"]], .8,
+                          f"Río {r['nombre']}: {round(r['max7'])} m³/s el {r['dia_max']} (P95 {round(r['p95'])}, P99 {round(r['p99'])})"))
+        hs = hec_p.get(u, [])
+        if hs:
+            conf = sum(1 for h in hs if h["certeza"] == "Confirmado")
+            c = min(.95, .8 + .05 * (conf - 1)) if conf else .6 if any(h["certeza"] == "Corroborado" for h in hs) \
+                else .45 if any(h["certeza"] == "Reportado" for h in hs) else .15
+            comps.append(("Hechos reportados (72 h)", "Hecho", c, 1.0,
+                          f"{len(hs)} hecho(s); {conf} confirmado(s) por INDECI o fuente oficial"))
+        if proy_c and z["region"] == "costa" and u[:2] in COSTA_NORTE_DEP:
+            comps.append(("Niño costero en curso", "Proyección", proy_c, .5,
+                          f"ICEN {icen.get('valor', 0):+.2f} ({icen.get('categoria')}){' · ENFEN: ' + enfen if enfen else ''}"))
+        amenaza = 1 - math.prod(1 - w * c for _, _, c, w, _ in comps)
+        expo = (0.6 * r_pts.get(u, 0) + 0.4 * r_pob.get(u, 0)) if r_pts else r_pob.get(u, 0)
+        vul = 0.5 * (1 - r_idh.get(u, .5)) + 0.5 * r_pob_.get(u, .5)
+        riesgo = min(100.0, 100 * amenaza * (0.4 + 0.6 * expo) * (0.8 + 0.4 * vul))
+        out[u] = {"riesgo": round(riesgo, 1), "clase": next(n for lim, n in CLASES_RIESGO if riesgo >= lim),
+                  "amenaza": round(100 * amenaza), "exposicion": round(100 * expo), "vulnerabilidad": round(100 * vul),
+                  "poblacion": (EXPO_BASE.get(u) or {}).get("poblacion"),
+                  "componentes": [{"nombre": n, "etiqueta": e, "intensidad": round(100 * c), "peso": w, "detalle": d}
+                                  for n, e, c, w, d in sorted(comps, key=lambda x: -x[2] * x[3])]}
+    datos = {"provincias": out, "actualizado": iso(ahora()), "clases": [n for _, n in CLASES_RIESGO][::-1],
+             "exposicion_fuente": "puntos de atención de la SBS (60 %) y población INEI (40 %)" if r_pts
+             else "población provincial INEI (falta cargar la exposición de la SBS)"}
+    _RIESGO.update(t=time.time(), datos=datos)
+    return datos
+
+
 def trabajador_hechos():
     """INDECI cada 15 min, publicaciones ya captadas cada 15 min, noticias y búsqueda FEN en X cada 30 min."""
     time.sleep(150)
@@ -10799,6 +10904,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         if u.path == "/api/fen/resumen":
             return self._send(fen_resumen())
+        if u.path == "/api/fen/riesgo":
+            return self._send(indice_fen())
         if u.path == "/api/fen/hechos":
             try:
                 return self._send(fen_hechos(int(qs.get("horas", ["72"])[0])))
@@ -11204,6 +11311,7 @@ def main():
     cargar_zonas()
     cargar_clima()
     cargar_rios()
+    cargar_exposicion_base()
     threading.Thread(target=trabajador_prediccion, daemon=True).start()
     threading.Thread(target=trabajador_hechos, daemon=True).start()
     threading.Thread(target=trabajador_fen, daemon=True).start()
