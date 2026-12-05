@@ -277,6 +277,7 @@ body.lector .solo-admin,body.lector #fuentes button,body.lector .hist-card{displ
         <p>Una provincia sin amenaza queda en riesgo 0 aunque esté muy expuesta; una amenaza alta en una provincia poco poblada da un riesgo medio. Fuentes de población, IDH y pobreza: base pública jmcastagnetto/ubigeo-peru-aumentado (INEI, PNUD).</p></details>
       <div id="fen-avisos" style="margin-top:12px"></div>
       <div id="fen-hechos-lista" style="margin-top:14px"></div>
+      <div class="solo-admin" id="fen-expo" style="margin-top:14px;border-top:1px solid var(--line);padding-top:10px"></div>
       <div class="fen-ctl" style="margin-top:10px"><label style="flex:1;min-width:220px">Ubicar un texto <input id="fen-txt" style="width:100%" placeholder="Ej.: huaico en Chosica, se inundó la agencia de Sullana"></label><button id="fen-ubicar">Ubicar</button></div>
       <div class="sub" id="fen-ubic"></div>
       <div class="fen-leyenda" id="fen-leyenda"></div>
@@ -507,7 +508,7 @@ async function iniciarMapaFen(){if(FMAP){setTimeout(()=>FMAP.invalidateSize(),0)
     onEachFeature:(ft,ly)=>ly.on('click',()=>abrirZonaFen(ft,ly))}).addTo(FMAP);
   $('#fen-lluvia').onchange=()=>{if($('#fen-lluvia').value==='dia')cargarDia();else pintarLluvia()};
   $('#fen-dia').oninput=()=>{clearTimeout(FDIA_T);FDIA_T=setTimeout(cargarDia,250)};
-  cargarLluvia();cargarPred();cargarHechos();cargarRiesgo();$('#fen-rios').onchange=pintarRios;$('#fen-hechos').onchange=pintarHechos;$('#fen-hechos-h').onchange=cargarHechos;
+  cargarLluvia();cargarPred();cargarHechos();cargarRiesgo();pintarExpo();$('#fen-rios').onchange=pintarRios;$('#fen-hechos').onchange=pintarHechos;$('#fen-hechos-h').onchange=cargarHechos;
   const sel=$('#fen-capa');sel.innerHTML='<option value="">Ninguna</option>'+Object.entries(FEN.capas_senamhi).map(([k,c])=>`<option value="${esc(k)}">${esc(c.titulo)}</option>`).join('');
   sel.onchange=capaFen;$('#fen-hor').onchange=capaFen;$('#fen-op').oninput=()=>FWMS&&FWMS.setOpacity($('#fen-op').value/100);
   $('#fen-ubicar').onclick=async()=>{const t=$('#fen-txt').value.trim();if(!t)return;
@@ -517,6 +518,19 @@ async function iniciarMapaFen(){if(FMAP){setTimeout(()=>FMAP.invalidateSize(),0)
     const ubs=new Set(L_.map(z=>z.ubigeo.slice(0,4)));const feats=prov.features.filter(f=>ubs.has(f.properties.u)||L_.some(z=>z.nivel==='depa'&&f.properties.u.startsWith(z.ubigeo)));
     if(feats.length){FMARCA=L.geoJSON({type:'FeatureCollection',features:feats},{style:{color:getComputedStyle(document.documentElement).getPropertyValue('--acc').trim()||'#2a78d6',weight:2.5,fillOpacity:.15},interactive:false}).addTo(FMAP);FMAP.fitBounds(FMARCA.getBounds(),{maxZoom:9,padding:[20,20]})}};
   $('#fen-txt').onkeydown=e=>{if(e.key==='Enter')$('#fen-ubicar').click()}}
+// --- F6: exposición de las entidades (archivo interno de la SBS)
+async function pintarExpo(){const el=$('#fen-expo');if(!el||YO?.rol!=='admin')return;
+  let e;try{e=await fetch('/api/fen/exposicion').then(r=>r.json())}catch(x){return}
+  const plantilla='data:text/csv;charset=utf-8,'+encodeURIComponent('ubigeo,entidad,tipo_punto,cantidad,fecha_corte\n200101,Banco de Crédito del Perú,agencia,12,2026-11-30\n200101,Banco de Crédito del Perú,cajero,40,2026-11-30\n200601,BBVA Perú,agente,85,2026-11-30\n');
+  el.innerHTML=`<h2 style="margin:0 0 4px">Exposición de las entidades<span class="fen-tag">Dato interno</span></h2>
+    <div class="sub">${e.puntos?`Cargada: ${fmt(e.puntos)} puntos de atención de ${e.entidades} entidades en ${Object.keys(e.por_provincia).length} provincias · corte ${esc(e.fecha_corte||'')}. El índice usa 60 % puntos de atención y 40 % población.`:'Sin cargar: el índice usa solo la población provincial. Carga un CSV con los puntos de atención por distrito.'}</div>
+    <div class="fen-ctl"><input type="file" id="fen-expo-f" accept=".csv,text/csv" aria-label="Archivo CSV de exposición"><button id="fen-expo-ok">Cargar</button><a href="${plantilla}" download="plantilla_exposicion_fen.csv">Descargar plantilla</a><span class="sub" id="fen-expo-msg"></span></div>
+    <div class="sub">Columnas: <b>ubigeo</b> (6 dígitos; o en su lugar departamento, provincia y distrito), <b>entidad</b>, <b>tipo_punto</b> (agencia, cajero, agente, centro de datos…), <b>cantidad</b> y fecha_corte. Separador coma o punto y coma. Reemplaza la carga anterior. Desde Excel: Guardar como → CSV UTF-8.</div>`;
+  $('#fen-expo-ok').onclick=async()=>{const f=$('#fen-expo-f').files[0];if(!f){$('#fen-expo-msg').textContent='Elige un archivo';return}
+    const txt=await f.text();$('#fen-expo-msg').textContent='Cargando…';
+    const r=await fetch('/api/fen/exposicion',{method:'POST',headers:{'X-Monitor':'1','Content-Type':'application/json'},body:JSON.stringify({csv:txt})}).then(r=>r.json()).catch(x=>({error:String(x)}));
+    $('#fen-expo-msg').textContent=r.error?'⚠ '+r.error:`✓ ${fmt(r.puntos)} puntos de ${r.entidades} entidades en ${r.provincias} provincias${r.n_sin_ubicar?` · ${r.n_sin_ubicar} filas sin ubicar (filas ${r.sin_ubicar.slice(0,10).join(', ')}${r.n_sin_ubicar>10?'…':''})`:''}`;
+    if(!r.error){await cargarRiesgo();pintarExpo()}}}
 // --- Índice de riesgo operativo FEN (metodología propia)
 let FRIESGO=null;
 const COL_RIESGO={Bajo:'#66bd63',Medio:'#fee08b',Alto:'#fc8d59','Muy alto':'#d73027'};  // semáforo de riesgo
@@ -526,6 +540,8 @@ function riesgoZonaHTML(ub){const r=FRIESGO&&FRIESGO.provincias[ub];if(!r)return
   return `<div style="margin-top:6px;padding:6px;border-radius:6px;background:var(--chip)"><b>Riesgo operativo FEN: ${r.riesgo}</b> · <span class="sw" style="display:inline-block;width:11px;height:11px;border-radius:2px;background:${COL_RIESGO[r.clase]};vertical-align:middle;margin-right:3px"></span><b>${esc(r.clase)}</b>
     <div class="sub">Amenaza ${r.amenaza} · exposición ${r.exposicion} · vulnerabilidad ${r.vulnerabilidad}${r.poblacion?' · '+fmt(r.poblacion)+' hab.':''}</div>
     ${r.caso?`<div style="margin-top:3px">📁 <b>${esc(r.caso)}</b> · estado: <b>${esc(r.estado||'')}</b></div>`:''}
+    ${r.entidades&&r.entidades.length?`<div class="sub" style="margin-top:3px">Entidades expuestas: ${r.entidades.map(e=>esc(e.entidad)+' ('+fmt(e.puntos)+')').join(', ')}</div>`:''}
+    ${r.quejas_zona?`<div class="sub">Quejas bancarias que nombran la zona (72 h): ${r.quejas_zona}</div>`:''}
     ${r.componentes.length?`<table>${r.componentes.map(c=>`<tr><td><span class="fen-tag" style="margin:0 4px 0 0">${esc(c.etiqueta)}</span>${esc(c.nombre)}<div class="sub">${esc(c.detalle)}</div></td><td>${c.intensidad}</td></tr>`).join('')}</table>`:'<div class="sub">Sin amenaza activa.</div>'}</div>`}
 // --- F4: hechos (INDECI, noticias y X) ubicados, con certeza
 let FHECHOS=null,FHLAYER=null;

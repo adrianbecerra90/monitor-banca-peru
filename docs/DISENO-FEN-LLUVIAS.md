@@ -424,3 +424,32 @@ Base pública jmcastagnetto/ubigeo-peru-aumentado (MIT), con datos de INEI y PNU
 - Sin amenaza activa, el riesgo es 0 aunque la provincia esté muy expuesta.
 - La exposición nunca anula una amenaza: el factor mínimo es 0,4.
 - El panel de cada provincia muestra el desglose por componente, cada uno con su etiqueta (Hecho, Predicción o Proyección).
+
+## 17. Exposición de las entidades (fase F6, implementada)
+
+### Carga del archivo de la SBS
+
+- **Dónde:** pestaña FEN → "Exposición de las entidades", solo para administradores.
+- **Formato:** CSV separado por coma o punto y coma, con plantilla descargable.
+- **Columnas:**
+  - **ubigeo** de 6 dígitos (se aceptan los que Excel recortó a 5), o en su lugar **departamento, provincia y distrito** como texto, que se buscan exactamente en esa jerarquía;
+  - **entidad**;
+  - **tipo_punto**;
+  - **cantidad**;
+  - **fecha_corte**, opcional.
+- **Efecto:** cada carga reemplaza la anterior. El resultado indica las filas que no se pudieron ubicar.
+- **Índice:** con el archivo cargado, la exposición pasa a ser 0,6 × rango de puntos de atención + 0,4 × rango de población. Una provincia que no figura en el archivo recibe 0 en la parte de puntos de atención.
+
+### Quejas bancarias por zona
+
+- Las quejas de las últimas 72 h que nombran un lugar del Perú se ubican con el nomenclátor.
+- **Componente del índice:** si una provincia que ya tiene amenaza acumula 3 o más quejas, suma el componente "Quejas bancarias en la zona" (Hecho, peso 1):
+  - 3 o más quejas: 0,3;
+  - 5 o más quejas: 0,5;
+  - 15 o más quejas: 0,7.
+- **Estado del caso:** desde 0,5, el caso pasa a "Afectación operativa".
+
+### Avisos y panel
+
+- Los avisos de casos FEN incluyen las entidades expuestas en la provincia (las 5 con más puntos de atención).
+- El panel de cada provincia las muestra junto con las quejas de la zona.

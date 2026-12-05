@@ -8642,8 +8642,8 @@ def ubicar(texto):
             continue
         if len(ubs) == 1:
             elegidos, conf = ubs, "alta"
-        elif con_pista:
-            elegidos, conf = con_pista[:1], "alta"
+        elif con_pista:  # el más específico (distrito antes que provincia)
+            elegidos, conf = sorted(con_pista, key=lambda u: -len(u))[:1], "alta"
         else:  # mismo nombre en departamento, provincia y distrito (Piura, Lima…): el más amplio
             orden = {"depa": 0, "prov": 1, "dist": 2}
             nivel_min = min(orden[ZONAS[u]["nivel"]] for u in ubs)
@@ -9522,6 +9522,107 @@ def _rangos(valores):
     return {k: (i / (n - 1) if n > 1 else 1.0) for i, (v, k) in enumerate(xs)}
 
 
+# ---------------- FEN · F6: exposición de las entidades (archivo de la SBS) y quejas bancarias por zona -------------
+TIPOS_PUNTO = {"oficina", "agencia", "cajero", "agente", "centro de datos", "transporte de valores", "centro de contacto",
+               "otro"}
+
+
+def _tabla_exposicion(con):
+    con.execute("CREATE TABLE IF NOT EXISTS exposicion (ubigeo TEXT, entidad TEXT, tipo_punto TEXT, cantidad INTEGER, "
+                "fecha_corte TEXT, PRIMARY KEY (ubigeo, entidad, tipo_punto))")
+
+
+def ubigeo_por_nombres(dep, prov="", dist=""):
+    """Ubigeo exacto a partir de nombres (departamento, provincia, distrito), sin tildes ni mayúsculas."""
+    n = lambda x: normalizar(x or "").strip()
+    d = next((u for u, z in ZONAS.items() if z["nivel"] == "depa" and n(z["nombre"]) == n(dep)), None)
+    if not d:
+        return None
+    if not prov:
+        return d
+    p = next((u for u, z in ZONAS.items() if z["nivel"] == "prov" and u.startswith(d) and n(z["nombre"]) == n(prov)), None)
+    if not p or not dist:
+        return p
+    return next((u for u, z in ZONAS.items() if z["nivel"] == "dist" and u.startswith(p) and n(z["nombre"]) == n(dist)), p)
+
+
+def cargar_exposicion_csv(texto, usuario):
+    """Reemplaza la exposición con un CSV (coma o punto y coma) con columnas: ubigeo (6 o 4 dígitos) o bien
+    departamento, provincia y distrito; entidad; tipo_punto; cantidad; fecha_corte (opcional). Devuelve el resumen y
+    las filas que no se pudieron ubicar."""
+    texto = (texto or "").lstrip("﻿")
+    if not texto.strip():
+        raise ValueError("Archivo vacío")
+    sep = ";" if texto.split("\n", 1)[0].count(";") > texto.split("\n", 1)[0].count(",") else ","
+    filas = list(csv.DictReader(io.StringIO(texto), delimiter=sep))
+    if not filas:
+        raise ValueError("Sin filas")
+    norm = lambda k: normalizar(k or "").strip().replace(" ", "_")
+    filas = [{norm(k): (v or "").strip() for k, v in f.items()} for f in filas]
+    if "entidad" not in filas[0] or "cantidad" not in filas[0]:
+        raise ValueError("Faltan columnas: se necesitan al menos ubigeo (o departamento/provincia/distrito), entidad y cantidad")
+    datos, malas = {}, []
+    for i, f in enumerate(filas, 2):
+        ub = re.sub(r"\D", "", f.get("ubigeo", ""))
+        if len(ub) == 5:  # Excel suele quitar el cero inicial
+            ub = "0" + ub
+        if len(ub) == 3:
+            ub = "0" + ub
+        if ub not in ZONAS:
+            ub = ubigeo_por_nombres(f.get("departamento"), f.get("provincia"), f.get("distrito")) or ""
+        try:
+            cant = int(float(f.get("cantidad", "0").replace(",", ".")))
+        except ValueError:
+            cant = -1
+        tipo = normalizar(f.get("tipo_punto") or f.get("tipo") or "otro").strip() or "otro"
+        if not ub or cant < 0 or not f.get("entidad"):
+            malas.append(i)
+            continue
+        k = (ub, f["entidad"][:80], tipo[:40])
+        datos[k] = datos.get(k, 0) + cant
+    if not datos:
+        raise ValueError("Ninguna fila se pudo ubicar")
+    corte = filas[0].get("fecha_corte", "")[:10] or _hoy_lima().isoformat()
+    with _db_lock, db() as con:
+        _tabla_exposicion(con)
+        con.execute("DELETE FROM exposicion")
+        con.executemany("INSERT INTO exposicion VALUES (?, ?, ?, ?, ?)", [(*k, v, corte) for k, v in datos.items()])
+    _RIESGO["t"] = 0
+    registrar(usuario, f"cargó la exposición FEN: {len(datos)} registros ({len(malas)} filas sin ubicar)", "")
+    return {"registros": len(datos), "provincias": len({k[0][:4] for k in datos}),
+            "entidades": len({k[1] for k in datos}), "puntos": sum(datos.values()), "sin_ubicar": malas[:50],
+            "n_sin_ubicar": len(malas), "fecha_corte": corte}
+
+
+def exposicion_resumen():
+    with _db_lock, db() as con:
+        _tabla_exposicion(con)
+        filas = con.execute("SELECT substr(ubigeo, 1, 4), entidad, SUM(cantidad) FROM exposicion GROUP BY 1, 2").fetchall()
+        corte = con.execute("SELECT MAX(fecha_corte), SUM(cantidad), COUNT(DISTINCT entidad) FROM exposicion").fetchone()
+    por_prov = {}
+    for p, ent, n in filas:
+        por_prov.setdefault(p, []).append((ent, n))
+    return {"por_provincia": {p: sorted(v, key=lambda x: -x[1]) for p, v in por_prov.items()},
+            "fecha_corte": corte[0], "puntos": corte[1] or 0, "entidades": corte[2] or 0}
+
+
+def quejas_por_zona(horas=72):
+    """Quejas bancarias recientes que nombran un lugar del Perú: {provincia: {entidad: n}}."""
+    desde = iso(ahora() - timedelta(hours=horas))
+    with _db_lock, db() as con:
+        filas = con.execute("SELECT texto, bancos FROM items WHERE fecha >= ? AND oculto = 0 AND es_queja = 1",
+                            (desde,)).fetchall()
+    out = {}
+    for texto, bancos in filas:
+        lug = ubicar(texto)
+        if not lug:
+            continue
+        p = lug[0]["ubigeo"][:4]
+        for b in (json.loads(bancos or "[]") or ["(sin entidad)"]):
+            out.setdefault(p, {})[b] = out.setdefault(p, {}).get(b, 0) + 1
+    return out
+
+
 def indice_fen(forzar=False):
     if not forzar and _RIESGO["datos"] and time.time() - _RIESGO["t"] < 300:
         return _RIESGO["datos"]
@@ -9533,6 +9634,8 @@ def indice_fen(forzar=False):
                     "fecha_corte TEXT, PRIMARY KEY (ubigeo, entidad, tipo_punto))")
         puntos = {r[0]: r[1] for r in con.execute("SELECT substr(ubigeo, 1, 4), SUM(cantidad) FROM exposicion GROUP BY 1")}
     pred, hechos, proy = fen_prediccion(), fen_hechos(72)["hechos"], fen_resumen()
+    quejas_z = quejas_por_zona(72)
+    expo_ent = exposicion_resumen()["por_provincia"]
     hoy, manana = [(ahora().astimezone(LIMA).date() + timedelta(days=k)).isoformat() for k in (0, 1)]
     r_pob = _rangos({u: (EXPO_BASE.get(u) or {}).get("poblacion") for u in provs})
     r_pts = _rangos({u: puntos.get(u) for u in provs}) if puntos else {}
@@ -9580,6 +9683,11 @@ def indice_fen(forzar=False):
                 else .45 if any(h["certeza"] == "Reportado" for h in hs) else .15
             comps.append(("Hechos reportados (72 h)", "Hecho", c, 1.0,
                           f"{len(hs)} hecho(s); {conf} confirmado(s) por INDECI o fuente oficial"))
+        qz = quejas_z.get(u, {})
+        nq = sum(qz.values())
+        if nq >= 3 and comps:  # quejas de servicio en una zona que ya tiene amenaza: señal de afectación operativa
+            comps.append(("Quejas bancarias en la zona (72 h)", "Hecho", .7 if nq >= 15 else .5 if nq >= 5 else .3, 1.0,
+                          f"{nq} quejas: " + ", ".join(f"{e} {n}" for e, n in sorted(qz.items(), key=lambda x: -x[1])[:4])))
         if proy_c and z["region"] == "costa" and u[:2] in COSTA_NORTE_DEP:
             comps.append(("Niño costero en curso", "Proyección", proy_c, .5,
                           f"ICEN {icen.get('valor', 0):+.2f} ({icen.get('categoria')}){' · ENFEN: ' + enfen if enfen else ''}"))
@@ -9590,6 +9698,8 @@ def indice_fen(forzar=False):
         out[u] = {"riesgo": round(riesgo, 1), "clase": next(n for lim, n in CLASES_RIESGO if riesgo >= lim),
                   "amenaza": round(100 * amenaza), "exposicion": round(100 * expo), "vulnerabilidad": round(100 * vul),
                   "poblacion": (EXPO_BASE.get(u) or {}).get("poblacion"),
+                  "entidades": [{"entidad": e, "puntos": n} for e, n in expo_ent.get(u, [])[:8]],
+                  "quejas_zona": sum(quejas_z.get(u, {}).values()),
                   "componentes": [{"nombre": n, "etiqueta": e, "intensidad": round(100 * c), "peso": w, "detalle": d}
                                   for n, e, c, w, d in sorted(comps, key=lambda x: -x[2] * x[3])]}
     with _db_lock, db() as con:
@@ -9619,7 +9729,8 @@ def _estado_fen(v, hechos_prov):
     """Estado del evento según lo que respalda el riesgo: hechos con afectación a entidades > hechos confirmados o
     corroborados > lluvia medida > predicción oficial > solo proyección."""
     comps = v["componentes"]
-    if any(h.get("afecta") for h in hechos_prov):
+    if any(h.get("afecta") for h in hechos_prov) or any(c["nombre"].startswith("Quejas bancarias") and
+                                                        c["intensidad"] >= 50 for c in comps):
         return "Afectación operativa"
     if any(c["nombre"].startswith("Hechos") and c["intensidad"] >= 60 for c in comps):
         return "Confirmado"
@@ -9644,6 +9755,8 @@ def _texto_caso_fen(prov, v, estado):
               f"exposición {v['exposicion']}"]
     for c in v["componentes"][:3]:
         lineas.append(f"[{c['etiqueta']}] {c['nombre']}: {c['detalle']}")
+    if v.get("entidades"):
+        lineas.append("Entidades expuestas: " + ", ".join(f"{e['entidad']} ({e['puntos']})" for e in v["entidades"][:5]))
     return f"{z.get('nombre')} ({z.get('departamento')})", "\n".join(lineas)
 
 
@@ -11077,6 +11190,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         if u.path == "/api/fen/resumen":
             return self._send(fen_resumen())
+        if u.path == "/api/fen/exposicion":
+            return self._send(exposicion_resumen())
         if u.path == "/api/fen/riesgo":
             return self._send(indice_fen())
         if u.path == "/api/fen/hechos":
@@ -11326,6 +11441,12 @@ class Handler(BaseHTTPRequestHandler):
                                     prioridad="default", etiquetas="white_check_mark", tipo="Prueba", nivel="Informativo")
                 return self._send({"ok": True})
             except Exception as e:
+                return self._send({"error": str(e)[:200]}, code=400)
+        if u.path == "/api/fen/exposicion":  # administradores: CSV de puntos de atención por distrito (dato interno SBS)
+            try:
+                d = self._json_cuerpo(8_000_000)
+                return self._send({"ok": True, **cargar_exposicion_csv(str(d.get("csv", "")), self.yo["usuario"])})
+            except (ValueError, csv.Error) as e:
                 return self._send({"error": str(e)[:200]}, code=400)
         if u.path == "/api/fen/enfen":  # administradores: el sitio del ENFEN no deja leerlo por programa
             try:
