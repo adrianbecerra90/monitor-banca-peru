@@ -9184,6 +9184,288 @@ def fen_prediccion():
             "rutas": {k: v for k, v in SALUD.get("FEN", {}).items()}}
 
 
+# ---------------- FEN · F4: hechos (INDECI, noticias y X) ubicados por provincia, con certeza ------------------------
+PELIGROS_RE = {
+    "huaico": re.compile(r"huaic|huayc|activacion de (la )?quebrada|flujo de detritos|lloclla|alud"),
+    "inundacion": re.compile(r"inund|desbord|aniego|anegad|crecida del rio|colapso de (dique|defensa)|"
+                             r"incremento del caudal|erosion fluvial"),
+    "deslizamiento": re.compile(r"deslizamiento|derrumbe|desprendimiento de rocas|caida de rocas|movimiento en masa|"
+                                r"hundimiento|bloqueo de (la )?(via|carretera)"),
+    "lluvia": re.compile(r"lluvias? (intensas?|torrencial(es)?|fuertes?|persistentes?)|tormenta electrica|granizada|"
+                         r"precipitaciones intensas|aguacero|diluvio|lluvias? (en|azota|afecta)"),
+}
+NO_PELIGRO_RE = re.compile(r"lluvia de (goles|criticas|balas|ideas|likes|memes|dinero|millones|estrellas|regalos|premios)|"
+                           r"llueven? (criticas|goles|ofertas|memes)|tormenta de ideas|inundad[oa] de (amor|mensajes|"
+                           r"felicidad)|alud de (criticas|mensajes)")
+AFECTA_RE = re.compile(r"agencia|oficina|cajero|agente|sucursal|caja municipal|cooperativa|sin sistema|sin senal|"
+                       r"sin luz|sin internet|no hay atencion|cerrad[oa]|yape|plin")
+CERTEZAS_FEN = ["Rumor", "Reportado", "Corroborado", "Confirmado"]
+INDECI_LISTA = "https://portal.indeci.gob.pe/emergencias/"
+DEPARTAMENTOS_N = {}
+
+
+def peligro_de(texto):
+    """(peligro, texto normalizado) si el texto trata de lluvias, huaicos, inundaciones o deslizamientos; si no, None."""
+    t = normalizar(texto or "")
+    if NO_PELIGRO_RE.search(t):
+        return None, t
+    for p, rx in PELIGROS_RE.items():
+        if rx.search(t):
+            return p, t
+    return None, t
+
+
+def _tabla_hechos(con):
+    con.execute("CREATE TABLE IF NOT EXISTS hechos_fen (id TEXT PRIMARY KEY, fecha TEXT, ubigeo TEXT, peligro TEXT, "
+                "fuente TEXT, certeza TEXT, afecta_entidad TEXT, texto TEXT, url TEXT, caso TEXT, autor TEXT, "
+                "nivel_ubic TEXT, tipo TEXT)")
+    con.execute("CREATE INDEX IF NOT EXISTS idx_hechos_fen ON hechos_fen (ubigeo, fecha)")
+
+
+def _guardar_hechos(filas):
+    if filas:
+        with _db_lock, db() as con:
+            _tabla_hechos(con)
+            con.executemany("INSERT OR IGNORE INTO hechos_fen (id, fecha, ubigeo, peligro, fuente, certeza, "
+                            "afecta_entidad, texto, url, autor, nivel_ubic, tipo) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                            filas)
+    return len(filas)
+
+
+def _lugar_de_slug(slug):
+    """«…-en-el-distrito-de-nicolas-de-pierola-arequipa» → ubigeo del distrito (el departamento va al final)."""
+    if not DEPARTAMENTOS_N:
+        DEPARTAMENTOS_N.update({normalizar(z["nombre"]): u for u, z in ZONAS.items() if z["nivel"] == "depa"})
+    m = re.search(r"-en-(?:el|la|los)-(distrito|provincia|departamento|region)-de-([a-z0-9-]+?)/?$", slug)
+    if not m:
+        return None
+    partes = m.group(2).split("-")
+    for k in range(1, min(4, len(partes))):  # el departamento es de 1 a 3 palabras al final
+        dep = " ".join(partes[-k:])
+        if dep in DEPARTAMENTOS_N:
+            lugar = " ".join(partes[:-k])
+            cand = ubicar(f"{lugar}, {dep}") if lugar else []
+            cand = [z for z in cand if z["ubigeo"].startswith(DEPARTAMENTOS_N[dep])] or \
+                [{"ubigeo": DEPARTAMENTOS_N[dep], "nivel": "depa"}]
+            return cand[0]
+    lugares = ubicar(" ".join(partes))
+    return lugares[0] if lugares else None
+
+
+def fen_indeci(paginas=3):
+    """Reportes de peligro inminente, complementarios e informes de emergencia de INDECI-COEN por lluvias y
+    asociados (huaico, inundación, deslizamiento…). Ubicación desde el enlace (que no se corta como el título)."""
+    filas, vistos = [], set()
+    with _db_lock, db() as con:
+        _tabla_hechos(con)
+        ya = {r[0] for r in con.execute("SELECT id FROM hechos_fen WHERE fuente = 'INDECI'")}
+    for pag in range(1, paginas + 1):
+        url = INDECI_LISTA if pag == 1 else f"{INDECI_LISTA}page/{pag}/"
+        t = http_get(url, timeout=45).decode("utf-8", "ignore")
+        for href, titulo in re.findall(r'<a[^>]+href="(https://portal\.indeci\.gob\.pe/emergencias/[^"]+)"[^>]*>\s*'
+                                       r'((?:REPORTE|INFORME)[^<]{20,400})</a>', t):
+            idh = "indeci:" + href.rstrip("/").rsplit("/", 1)[-1][:180]
+            if idh in ya or idh in vistos:
+                continue
+            vistos.add(idh)
+            titulo = re.sub(r"\s+", " ", html.unescape(titulo)).strip()
+            slug = href.rstrip("/").rsplit("/", 1)[-1]
+            peligro, _ = peligro_de(titulo + " " + slug.replace("-", " "))
+            if not peligro:
+                continue
+            lugar = _lugar_de_slug(slug)
+            if not lugar:
+                continue
+            m = re.search(r"(\d{1,2})/(\d{1,2})/(\d{4})\D+?(\d{1,2}):(\d{2})", titulo)
+            fecha = (datetime(int(m.group(3)), int(m.group(2)), int(m.group(1)), int(m.group(4)), int(m.group(5)),
+                              tzinfo=LIMA) if m else ahora())
+            tipo = "Peligro inminente" if "PELIGRO INMINENTE" in titulo.upper() else "Emergencia"
+            filas.append((idh, iso(fecha), lugar["ubigeo"], peligro, "INDECI", "Confirmado", "", titulo[:500], href,
+                          "INDECI-COEN", lugar["nivel"], tipo))
+        time.sleep(2)
+    return f"{_guardar_hechos(filas)} reportes nuevos de INDECI"
+
+
+def _hechos_de_items(fuentes=("Noticias", "X"), horas=72):
+    """Publicaciones ya captadas por el monitor (noticias y X) que hablan de lluvias, huaicos o inundaciones."""
+    desde = iso(ahora() - timedelta(hours=horas))
+    with _db_lock, db() as con:
+        _tabla_hechos(con)
+        ya = {r[0] for r in con.execute("SELECT id FROM hechos_fen WHERE fecha >= ?", (desde,))}
+        filas = con.execute("SELECT id, fuente, autor, texto, url, fecha FROM items WHERE fecha >= ? AND fuente IN (%s)"
+                            % ",".join("?" * len(fuentes)), (desde, *fuentes)).fetchall()
+    out = []
+    for idi, fuente, autor, texto, url, fecha in filas:
+        if idi in ya:
+            continue
+        peligro, t = peligro_de(texto)
+        if not peligro:
+            continue
+        lugares = ubicar(texto)
+        if not lugares:
+            continue
+        ents = detectar_bancos(texto, es_peru=True) if AFECTA_RE.search(t) else []
+        cert = "Corroborado" if fuente == "Noticias" else "Rumor"
+        out.append((idi, fecha, lugares[0]["ubigeo"], peligro, fuente, cert, ", ".join(ents), (texto or "")[:500],
+                    url or "", autor or "", lugares[0]["nivel"], "Publicación"))
+    return out
+
+
+def _consultas_x_fen():
+    """Búsquedas propias del FEN en X (independientes de las bancarias)."""
+    base = ('(huaico OR huayco OR inundación OR inundado OR desborde OR "se desbordó" OR deslizamiento OR '
+            '"activación de quebrada" OR "lluvia intensa" OR "lluvias intensas" OR aniego)')
+    deps = " OR ".join(["Piura", "Tumbes", "Lambayeque", "Chiclayo", "Trujillo", "Chosica", "Lima", "Áncash",
+                        "Cajamarca", "Arequipa", "Ica", "Cusco", "Puno", "Huánuco", "Junín"])
+    afect = ('(agencia OR cajero OR oficina OR agente OR banco) (inundada OR inundado OR cerrada OR cerrado OR huaico OR '
+             'lluvia OR "sin luz" OR "sin sistema") (Piura OR Tumbes OR Lambayeque OR Trujillo OR Chosica OR Lima OR Perú)')
+    return [f"{base} ({deps}) lang:es", f"{afect} lang:es"]
+
+
+def fen_x():
+    """Búsquedas FEN en X por RSSHub (gratis, cuenta secundaria) cada 30 min; si RSSHub está en pausa por límite de
+    X, espera su turno (no usa servicios de pago)."""
+    base = os.environ.get("RSSHUB_URL", "").rstrip("/")
+    if not base:
+        raise RutaInactiva("Sin RSSHub configurado")
+    pausa = _pausa_rsshub()
+    if pausa and pausa > ahora():
+        raise RutaInactiva(f"X limitó la búsqueda de la cuenta: en pausa hasta las {pausa.astimezone(LIMA):%H:%M}")
+    oficiales = {h.lower(): b for h, b in cuentas("x").items()}
+    items = []
+    for q in _consultas_x_fen():
+        try:
+            items += _rsshub_buscar(base, q, oficiales)
+        except LimiteX:
+            _pausar_rsshub(30)
+            raise RutaInactiva("X limitó la búsqueda de la cuenta: en pausa 30 min") from None
+        time.sleep(5)
+    with _db_lock, db() as con:
+        _tabla_hechos(con)
+        ya = {r[0] for r in con.execute("SELECT id FROM hechos_fen WHERE fuente = 'X' AND fecha >= ?",
+                                        (iso(ahora() - timedelta(days=7)),))}
+    filas = []
+    for it in items:
+        if it["id"] in ya:
+            continue
+        peligro, t = peligro_de(it["texto"])
+        lugares = ubicar(it["texto"]) if peligro else []
+        if not lugares:
+            continue
+        ents = detectar_bancos(it["texto"], es_peru=True) if AFECTA_RE.search(t) else []
+        filas.append((it["id"], it["fecha"], lugares[0]["ubigeo"], peligro, "X", "Rumor", ", ".join(ents),
+                      it["texto"][:500], it["url"], it.get("autor", ""), lugares[0]["nivel"], "Publicación"))
+    return f"{len(items)} publicaciones leídas; {_guardar_hechos(filas)} hechos nuevos ubicados"
+
+
+def fen_noticias():
+    """Noticias de lluvias, huaicos e inundaciones en el Perú (Google News, gratis): el monitor bancario solo guarda las
+    que nombran entidades, así que el FEN busca las suyas."""
+    consultas = ["huaico OR huaicos OR huayco", "inundación OR inundaciones OR desborde",
+                 '"lluvias intensas" OR "fuertes lluvias"', 'deslizamiento OR derrumbe OR "activación de quebrada"']
+    consultas = [q + " Perú" for q in consultas]  # consultas simples: Google News devuelve mucho más que con listas largas
+    items, errores = [], []
+    for q in consultas:
+        try:
+            items += _google_news(q, "when:1d")
+        except Exception as e:
+            errores.append(error_legible(e))
+        time.sleep(6)
+    if errores and len(errores) == len(consultas):
+        raise RuntimeError(errores[0])
+    with _db_lock, db() as con:
+        _tabla_hechos(con)
+        ya = {r[0] for r in con.execute("SELECT id FROM hechos_fen WHERE fuente = 'Noticias' AND fecha >= ?",
+                                        (iso(ahora() - timedelta(days=7)),))}
+    filas = []
+    for it in items:
+        if it["id"] in ya:
+            continue
+        peligro, t = peligro_de(it["texto"])
+        lugares = ubicar(it["texto"]) if peligro else []
+        if not lugares:
+            continue
+        fecha = parse_fecha(it.get("fecha"))
+        if not fecha or fecha < iso(ahora() - timedelta(days=3)):  # Google News cuela notas viejas en «when:1d»
+            continue
+        ents = detectar_bancos(it["texto"], es_peru=True) if AFECTA_RE.search(t) else []
+        filas.append((it["id"][:300], fecha, lugares[0]["ubigeo"], peligro, "Noticias", "Corroborado", ", ".join(ents),
+                      it["texto"][:500], it["url"], it.get("autor", ""), lugares[0]["nivel"], "Noticia"))
+        ya.add(it["id"])
+    return f"{len(items)} noticias leídas; {_guardar_hechos(filas)} hechos nuevos ubicados"
+
+
+CUENTAS_OFICIALES_FEN = {"@senamhiperu", "@indeciperu", "@coenperu", "@munilima", "@pcmperu", "@mtc_gobperu",
+                         "@regionpiura", "@munipiura"}
+
+
+def recalcular_certeza():
+    """Certeza de los hechos de X por zona y peligro en ventanas de 3 h: 1 usuario = Rumor; 3 o más = Reportado;
+    con una noticia o un reporte de INDECI en la misma provincia = Corroborado; cuenta oficial = Confirmado."""
+    desde = iso(ahora() - timedelta(days=3))
+    with _db_lock, db() as con:
+        _tabla_hechos(con)
+        filas = con.execute("SELECT id, fecha, ubigeo, peligro, fuente, autor FROM hechos_fen WHERE fecha >= ?",
+                            (desde,)).fetchall()
+        cambios = []
+        for idh, fecha, ub, peligro, fuente, autor in filas:
+            if fuente != "X":
+                continue
+            if (autor or "").lower() in CUENTAS_OFICIALES_FEN:
+                cambios.append(("Confirmado", idh))
+                continue
+            t0 = datetime.fromisoformat(fecha)
+            cerca = [f for f in filas if f[2][:4] == ub[:4] and abs((datetime.fromisoformat(f[1]) - t0).total_seconds())
+                     <= 3 * 3600]
+            usuarios = {f[5] for f in cerca if f[4] == "X"}
+            otros = any(f[4] in ("Noticias", "INDECI") for f in cerca)
+            cambios.append(("Corroborado" if otros else "Reportado" if len(usuarios) >= 3 else "Rumor", idh))
+        con.executemany("UPDATE hechos_fen SET certeza = ? WHERE id = ?", cambios)
+
+
+def fen_hechos(horas=72):
+    desde = iso(ahora() - timedelta(hours=max(1, min(int(horas), 24 * 30))))
+    with _db_lock, db() as con:
+        _tabla_hechos(con)
+        filas = con.execute("SELECT id, fecha, ubigeo, peligro, fuente, certeza, afecta_entidad, texto, url, autor, "
+                            "nivel_ubic, tipo FROM hechos_fen WHERE fecha >= ? ORDER BY fecha DESC LIMIT 1500",
+                            (desde,)).fetchall()
+    cols = ("id", "fecha", "ubigeo", "peligro", "fuente", "certeza", "afecta", "texto", "url", "autor", "nivel_ubic", "tipo")
+    hechos = []
+    for f in filas:
+        h = dict(zip(cols, f))
+        z = ZONAS.get(h["ubigeo"]) or {}
+        h.update(lugar=z.get("nombre"), departamento=z.get("departamento"), lat=z.get("lat"), lon=z.get("lon"))
+        hechos.append(h)
+    return {"hechos": hechos, "horas": horas, "certezas": CERTEZAS_FEN}
+
+
+def trabajador_hechos():
+    """INDECI cada 15 min, publicaciones ya captadas cada 15 min, noticias y búsqueda FEN en X cada 30 min."""
+    time.sleep(150)
+    prox = {"indeci": 0, "items": 0, "noticias": 0, "x": 0}
+    while True:
+        for k, (fn, ruta, cada) in {"indeci": (fen_indeci, "Reportes de INDECI", 15),
+                                    "items": (lambda: f"{_guardar_hechos(_hechos_de_items())} hechos nuevos de noticias y X",
+                                              "Noticias y X ya captadas", 15),
+                                    "noticias": (fen_noticias, "Noticias FEN (Google News)", 30),
+                                    "x": (fen_x, "Búsqueda FEN en X (RSSHub)", 30)}.items():
+            if time.time() < prox[k]:
+                continue
+            prox[k] = time.time() + cada * 60
+            try:
+                ruta_ok("FEN", ruta, fn())
+            except RutaInactiva as e:
+                ruta_inactiva("FEN", ruta, str(e))
+            except Exception as e:
+                ruta_fallo("FEN", ruta, e)
+        try:
+            recalcular_certeza()
+        except Exception as e:
+            print(f"  FEN certeza: {type(e).__name__}: {e}", flush=True)
+        time.sleep(60)
+
+
 def trabajador_prediccion():
     """Avisos cada 30 min (solo baja los mapas nuevos), peligro de huaicos cada 3 h y ríos cada 6 h."""
     time.sleep(120)
@@ -10455,6 +10737,11 @@ class Handler(BaseHTTPRequestHandler):
             return
         if u.path == "/api/fen/resumen":
             return self._send(fen_resumen())
+        if u.path == "/api/fen/hechos":
+            try:
+                return self._send(fen_hechos(int(qs.get("horas", ["72"])[0])))
+            except ValueError:
+                return self._send({"error": "Horas no válidas"}, code=400)
         if u.path == "/api/fen/prediccion":
             return self._send(fen_prediccion())
         if u.path == "/api/fen/lluvia":
@@ -10856,6 +11143,7 @@ def main():
     cargar_clima()
     cargar_rios()
     threading.Thread(target=trabajador_prediccion, daemon=True).start()
+    threading.Thread(target=trabajador_hechos, daemon=True).start()
     threading.Thread(target=trabajador_fen, daemon=True).start()
     threading.Thread(target=trabajador_lluvia, daemon=True).start()
     threading.Thread(target=trabajador_archivo, daemon=True).start()

@@ -258,6 +258,8 @@ body.lector .solo-admin,body.lector #fuentes button,body.lector .hist-card{displ
           <option value="pron24">Lluvia próximas 24 h (mm)</option><option value="pron72">Lluvia próximas 72 h (mm)</option></optgroup>
           <optgroup label="Histórico"><option value="dia">Lluvia por día</option></optgroup></select></label>
         <label><input type="checkbox" id="fen-rios" checked> Ríos (caudal)</label>
+        <label><input type="checkbox" id="fen-hechos" checked> Hechos</label>
+        <select id="fen-hechos-h" aria-label="Periodo de los hechos"><option value="24">últimas 24 h</option><option value="72" selected>últimas 72 h</option><option value="168">últimos 7 días</option></select>
         <label>Capa oficial <select id="fen-capa"><option value="">Ninguna</option></select></label>
         <label>Horizonte <select id="fen-hor"></select></label>
         <label>Opacidad <input type="range" id="fen-op" min="20" max="100" value="70" aria-label="Opacidad de la capa"></label>
@@ -267,6 +269,7 @@ body.lector .solo-admin,body.lector #fuentes button,body.lector .hist-card{displ
       <div id="fen-mapa" role="region" aria-label="Mapa del Perú"></div>
       <div id="fen-ley-lluvia" class="sub" style="margin-top:6px"></div>
       <div id="fen-avisos" style="margin-top:12px"></div>
+      <div id="fen-hechos-lista" style="margin-top:14px"></div>
       <div class="fen-ctl" style="margin-top:10px"><label style="flex:1;min-width:220px">Ubicar un texto <input id="fen-txt" style="width:100%" placeholder="Ej.: huaico en Chosica, se inundó la agencia de Sullana"></label><button id="fen-ubicar">Ubicar</button></div>
       <div class="sub" id="fen-ubic"></div>
       <div class="fen-leyenda" id="fen-leyenda"></div>
@@ -497,7 +500,7 @@ async function iniciarMapaFen(){if(FMAP){setTimeout(()=>FMAP.invalidateSize(),0)
     onEachFeature:(ft,ly)=>ly.on('click',()=>abrirZonaFen(ft,ly))}).addTo(FMAP);
   $('#fen-lluvia').onchange=()=>{if($('#fen-lluvia').value==='dia')cargarDia();else pintarLluvia()};
   $('#fen-dia').oninput=()=>{clearTimeout(FDIA_T);FDIA_T=setTimeout(cargarDia,250)};
-  cargarLluvia();cargarPred();$('#fen-rios').onchange=pintarRios;
+  cargarLluvia();cargarPred();cargarHechos();$('#fen-rios').onchange=pintarRios;$('#fen-hechos').onchange=pintarHechos;$('#fen-hechos-h').onchange=cargarHechos;
   const sel=$('#fen-capa');sel.innerHTML='<option value="">Ninguna</option>'+Object.entries(FEN.capas_senamhi).map(([k,c])=>`<option value="${esc(k)}">${esc(c.titulo)}</option>`).join('');
   sel.onchange=capaFen;$('#fen-hor').onchange=capaFen;$('#fen-op').oninput=()=>FWMS&&FWMS.setOpacity($('#fen-op').value/100);
   $('#fen-ubicar').onclick=async()=>{const t=$('#fen-txt').value.trim();if(!t)return;
@@ -507,6 +510,29 @@ async function iniciarMapaFen(){if(FMAP){setTimeout(()=>FMAP.invalidateSize(),0)
     const ubs=new Set(L_.map(z=>z.ubigeo.slice(0,4)));const feats=prov.features.filter(f=>ubs.has(f.properties.u)||L_.some(z=>z.nivel==='depa'&&f.properties.u.startsWith(z.ubigeo)));
     if(feats.length){FMARCA=L.geoJSON({type:'FeatureCollection',features:feats},{style:{color:getComputedStyle(document.documentElement).getPropertyValue('--acc').trim()||'#2a78d6',weight:2.5,fillOpacity:.15},interactive:false}).addTo(FMAP);FMAP.fitBounds(FMARCA.getBounds(),{maxZoom:9,padding:[20,20]})}};
   $('#fen-txt').onkeydown=e=>{if(e.key==='Enter')$('#fen-ubicar').click()}}
+// --- F4: hechos (INDECI, noticias y X) ubicados, con certeza
+let FHECHOS=null,FHLAYER=null;
+const COL_CERT={Rumor:'#bdbdbd',Reportado:'#9e9ac8',Corroborado:'#6a51a3',Confirmado:'#3f007d'},ORD_CERT=['Rumor','Reportado','Corroborado','Confirmado'];
+const TXT_PEL={lluvia:'Lluvia intensa',huaico:'Huaico',inundacion:'Inundación o desborde',deslizamiento:'Deslizamiento o derrumbe'};
+function horaFecha(t){return new Date(t).toLocaleString('es-PE',{timeZone:'America/Lima',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit',hour12:false})}
+function hechoHTML(h){return `<div style="border-top:1px solid var(--line);padding:4px 0"><span class="sub">${esc(horaFecha(h.fecha))} · ${esc(h.fuente)}${h.tipo&&h.fuente==='INDECI'?' · '+esc(h.tipo):''} · <b style="color:${COL_CERT[h.certeza]}">${esc(h.certeza)}</b></span><br>
+  <b>${esc(TXT_PEL[h.peligro]||h.peligro)}</b> · ${esc(h.lugar||'')}${h.departamento&&h.departamento!==h.lugar?', '+esc(h.departamento):''}${h.afecta?` · <span style="color:var(--neg)">afecta: ${esc(h.afecta)}</span>`:''}<br>
+  ${esc((h.texto||'').slice(0,220))}${segura(h.url)?` <a href="${esc(h.url)}" target="_blank" rel="noopener">ver</a>`:''}</div>`}
+function pintarHechos(){if(!FMAP)return;if(FHLAYER){FMAP.removeLayer(FHLAYER);FHLAYER=null}
+  const lista=$('#fen-hechos-lista');if(!FHECHOS){lista.innerHTML='';return}
+  const hs=FHECHOS.hechos.filter(h=>h.lat!=null),grupos={};hs.forEach(h=>(grupos[h.ubigeo]=grupos[h.ubigeo]||[]).push(h));
+  if($('#fen-hechos').checked)FHLAYER=L.layerGroup(Object.values(grupos).map(g=>{const c=ORD_CERT[Math.max(...g.map(h=>ORD_CERT.indexOf(h.certeza)))],af=g.some(h=>h.afecta);
+    return L.circleMarker([g[0].lat,g[0].lon],{radius:Math.min(14,5+2*Math.sqrt(g.length)),color:af?'#d6453a':'#fff',weight:af?3:1.5,fillColor:COL_CERT[c],fillOpacity:.95})
+      .bindTooltip(`${g[0].lugar}: ${g.length} hecho${g.length>1?'s':''} · ${c}${af?' · afectación a entidades':''}`)
+      .bindPopup(`<div class="fen-pop" style="max-height:300px;overflow:auto"><b style="font-size:14px">${esc(g[0].lugar)}</b> <span class="sub">${esc(g[0].departamento||'')}</span><div style="margin:4px 0"><span class="fen-tag" style="margin:0">Hecho</span></div>${g.slice(0,15).map(hechoHTML).join('')}</div>`,{maxWidth:320})})).addTo(FMAP);
+  const n=FHECHOS.hechos.length,porF={};FHECHOS.hechos.forEach(h=>porF[h.fuente]=(porF[h.fuente]||0)+1);
+  const sw=(c,t)=>`<span class="sw" style="display:inline-block;width:11px;height:11px;border-radius:50%;background:${c};margin:0 3px 0 8px;vertical-align:middle"></span>${t}`;
+  lista.innerHTML=`<h2 style="margin:0 0 4px">Hechos recientes · lluvias, huaicos e inundaciones<span class="fen-tag">Hecho</span></h2>
+    <div class="sub">${n} en ${$('#fen-hechos-h').selectedOptions[0].text} · ${Object.entries(porF).map(([f,k])=>esc(f)+': '+k).join(' · ')} · certeza:${ORD_CERT.map(c=>sw(COL_CERT[c],c)).join('')} · borde rojo: menciona agencias, cajeros o entidades</div>
+    <div style="max-height:360px;overflow:auto;margin-top:6px">${FHECHOS.hechos.slice(0,80).map(hechoHTML).join('')||'<div class="sub">Sin hechos en el periodo.</div>'}</div>`}
+async function cargarHechos(){try{FHECHOS=await fetch('/api/fen/hechos?horas='+$('#fen-hechos-h').value).then(r=>r.json())}catch(e){return}pintarHechos()}
+function hechosZonaHTML(ub){const hs=(FHECHOS?.hechos||[]).filter(h=>h.ubigeo.slice(0,4)===ub.slice(0,4));
+  return hs.length?`<div style="margin-top:6px"><span class="fen-tag" style="margin:0">Hecho · ${hs.length} reportes</span></div>${hs.slice(0,4).map(hechoHTML).join('')}`:''}
 // --- F3: predicción oficial (avisos y peligro de huaicos de SENAMHI) y ríos (GloFAS)
 let FPRED=null,FRIOS=null;
 const COL_AVISO={2:'#f2d600',3:'#ff9900',4:'#e60000'},TXT_AVISO={2:'Amarillo',3:'Naranja',4:'Rojo'};
@@ -583,6 +609,7 @@ async function abrirZonaFen(ft,ly){ly.bindPopup('<span class="sub">Cargando…</
     <div style="margin-top:6px"><span class="fen-tag" style="margin:0">Predicción</span></div>
     <table><tr><td>Lluvia próximas 24 h</td><td>${a.pron24??'—'} mm${a.prob24!=null?' · prob. '+a.prob24+' %':''}</td></tr><tr><td>Lluvia próximas 72 h</td><td>${a.pron72??'—'} mm</td></tr></table>
     ${predZonaHTML(ft.properties.u)}
+    ${hechosZonaHTML(ft.properties.u)}
     ${graficaZona(z)}</div>`);ly.closePopup();ly.openPopup()}  // reabrir: centra el mapa con el tamaño final
 async function abrirFen(recargar){if(!FEN||recargar){try{FEN=await fetch('/api/fen/resumen').then(r=>r.json())}catch(e){return}}
   pintarFranjaFen();iniciarMapaFen()}
