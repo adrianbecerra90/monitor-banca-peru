@@ -9635,6 +9635,10 @@ def indice_fen(forzar=False):
         puntos = {r[0]: r[1] for r in con.execute("SELECT substr(ubigeo, 1, 4), SUM(cantidad) FROM exposicion GROUP BY 1")}
     pred, hechos, proy = fen_prediccion(), fen_hechos(72)["hechos"], fen_resumen()
     quejas_z = quejas_por_zona(72)
+    queb_p = {}
+    for q in quebradas_estado()["quebradas"]:
+        if q.get("estado") and q["estado"] != "Normal":
+            queb_p.setdefault(q["provincia"], []).append(q)
     expo_ent = exposicion_resumen()["por_provincia"]
     hoy, manana = [(ahora().astimezone(LIMA).date() + timedelta(days=k)).isoformat() for k in (0, 1)]
     r_pob = _rangos({u: (EXPO_BASE.get(u) or {}).get("poblacion") for u in provs})
@@ -9683,6 +9687,13 @@ def indice_fen(forzar=False):
                 else .45 if any(h["certeza"] == "Reportado" for h in hs) else .15
             comps.append(("Hechos reportados (72 h)", "Hecho", c, 1.0,
                           f"{len(hs)} hecho(s); {conf} confirmado(s) por INDECI o fuente oficial"))
+        if u in queb_p:
+            q = max(queb_p[u], key=lambda q: ESTADOS_QUEBRADA.index(q["estado"]))
+            c, w, et = {"Activada": (.85, 1.0, "Hecho"), "Probable activación": (.6, .8, "Predicción · modelo"),
+                        "Vigilancia": (.3, .8, "Predicción · modelo")}[q["estado"]]
+            otras = len(queb_p[u]) - 1
+            comps.append(("Quebradas", et, c, w, f"{q['nombre']}: {q['estado'].lower()} ({q['motivo'][:90]})"
+                          + (f" · y {otras} más" if otras else "")))
         qz = quejas_z.get(u, {})
         nq = sum(qz.values())
         if nq >= 3 and comps:  # quejas de servicio en una zona que ya tiene amenaza: señal de afectación operativa
@@ -9883,6 +9894,99 @@ def trabajador_casos_fen():
                 except Exception as e:
                     print(f"  resumen FEN: {e}", flush=True)
         time.sleep(1800)
+
+
+# ---------------- FEN · Quebradas críticas: lluvia en la cabecera, pronóstico y hechos que las nombran -----------------
+QUEBRADAS = []
+ESTADOS_QUEBRADA = ["Normal", "Vigilancia", "Probable activación", "Activada"]
+# (mm en 3 h, mm en 24 h) en la cabecera para Vigilancia y para Probable activación; la costa árida se activa con poco
+UMBRALES_QUEBRADA = {"arida": {"vigilancia": (4, 10), "activacion": (8, 20)},
+                     "andina": {"vigilancia": (8, 20), "activacion": (15, 35)}}
+
+
+def cargar_quebradas():
+    try:
+        with open(os.path.join(DIR_STATIC, "geo", "quebradas.json"), encoding="utf-8") as f:
+            QUEBRADAS[:] = json.load(f)
+    except (OSError, ValueError):
+        print("  FEN: falta static/geo/quebradas.json (scripts/fen_quebradas.py)", flush=True)
+
+
+def _tabla_quebradas(con):
+    con.execute("CREATE TABLE IF NOT EXISTS quebradas_estado (nombre TEXT PRIMARY KEY, actualizado TEXT, h1 REAL, h3 REAL, "
+                "h24 REAL, p3 REAL, p6 REAL, estado TEXT, motivo TEXT, hecho_url TEXT)")
+
+
+def _umbral_quebrada(q):
+    tipo = "arida" if (q.get("elev_cabecera") or 0) < 1500 and q.get("region") == "costa" else "andina"
+    return tipo, {**UMBRALES_QUEBRADA, **CONFIG.get("fen", {}).get("umbrales_quebrada", {})}[tipo]
+
+
+def fen_quebradas():
+    """Lluvia horaria en la cabecera de cada quebrada (últimas 1, 3 y 24 h y próximas 3 y 6 h) y hechos de las
+    últimas 24 h que la nombran. Estado: Normal, Vigilancia, Probable activación o Activada."""
+    if not QUEBRADAS:
+        raise RutaInactiva("Falta el inventario de quebradas (static/geo/quebradas.json)")
+    marca = ahora().astimezone(LIMA).strftime("%Y-%m-%dT%H:00")
+    datos = []
+    for i in range(0, len(QUEBRADAS), 50):
+        lote = QUEBRADAS[i:i + 50]
+        url = ("https://api.open-meteo.com/v1/forecast?latitude=" + ",".join(str(q["cabecera"][0]) for q in lote)
+               + "&longitude=" + ",".join(str(q["cabecera"][1]) for q in lote)
+               + "&hourly=precipitation&past_days=1&forecast_days=1&timezone=America%2FLima")
+        d = json.loads(http_get(url, timeout=90))
+        datos += d if isinstance(d, list) else [d]
+        time.sleep(2)
+    hechos = [h for h in fen_hechos(24)["hechos"] if h["peligro"] in ("huaico", "inundacion", "deslizamiento")]
+    filas = []
+    for q, r in zip(QUEBRADAS, datos):
+        ht, hv = r["hourly"]["time"], [v or 0.0 for v in r["hourly"]["precipitation"]]
+        k = max((j for j, t in enumerate(ht) if t <= marca), default=0)
+        h1, h3, h24 = hv[k], sum(hv[max(0, k - 2):k + 1]), sum(hv[max(0, k - 23):k + 1])
+        p3, p6 = sum(hv[k + 1:k + 4]), sum(hv[k + 1:k + 7])
+        tipo, u = _umbral_quebrada(q)
+        nombres = [normalizar(q["nombre"])] + [f"quebrada {normalizar(a)}" for a in q.get("alias", []) if len(a) >= 4]
+        hecho = next((h for h in hechos if h["ubigeo"][:4] == q["provincia"]
+                      and any(n in normalizar(h["texto"]) for n in nombres)), None)
+        if hecho:
+            estado, motivo = "Activada", f"{hecho['fuente']}: {hecho['texto'][:140]}"
+        elif h3 >= u["activacion"][0] or h24 >= u["activacion"][1]:
+            estado, motivo = "Probable activación", f"{h3:.0f} mm en 3 h / {h24:.0f} mm en 24 h en la cabecera"
+        elif p3 >= u["activacion"][0]:
+            estado, motivo = "Probable activación", f"se pronostican {p3:.0f} mm en las próximas 3 h en la cabecera"
+        elif h3 >= u["vigilancia"][0] or h24 >= u["vigilancia"][1] or p6 >= u["vigilancia"][0]:
+            estado, motivo = "Vigilancia", f"{h3:.0f} mm en 3 h / {h24:.0f} mm en 24 h; próximas 6 h: {p6:.0f} mm"
+        else:
+            estado, motivo = "Normal", ""
+        filas.append((q["nombre"], iso(ahora()), round(h1, 1), round(h3, 1), round(h24, 1), round(p3, 1), round(p6, 1),
+                      estado, motivo, (hecho or {}).get("url", "")))
+    with _db_lock, db() as con:
+        _tabla_quebradas(con)
+        con.executemany("INSERT OR REPLACE INTO quebradas_estado VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", filas)
+    from collections import Counter
+    c = Counter(f[7] for f in filas)
+    return ", ".join(f"{c[e]} {e.lower()}" for e in ESTADOS_QUEBRADA[::-1] if c.get(e)) or "sin datos"
+
+
+def quebradas_estado():
+    with _db_lock, db() as con:
+        _tabla_quebradas(con)
+        est = {r[0]: r for r in con.execute("SELECT * FROM quebradas_estado")}
+    out = []
+    for q in QUEBRADAS:
+        e = est.get(q["nombre"])
+        tipo, u = _umbral_quebrada(q)
+        out.append({**q, "umbral_tipo": tipo, "umbrales": u, **(dict(zip(("_n", "actualizado", "h1", "h3", "h24", "p3", "p6",
+                                                                      "estado", "motivo", "hecho_url"), e)) if e else
+                                                       {"estado": None})})
+    return {"quebradas": out, "estados": ESTADOS_QUEBRADA}
+
+
+def trabajador_quebradas():
+    time.sleep(200)
+    while True:
+        _tarea_con_limite("FEN", "Quebradas críticas (lluvia en la cabecera)", fen_quebradas, 240)
+        time.sleep(CONFIG.get("fen", {}).get("quebradas_cada_min", 20) * 60)
 
 
 def trabajador_hechos():
@@ -11192,6 +11296,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(fen_resumen())
         if u.path == "/api/fen/exposicion":
             return self._send(exposicion_resumen())
+        if u.path == "/api/fen/quebradas":
+            return self._send(quebradas_estado())
         if u.path == "/api/fen/riesgo":
             return self._send(indice_fen())
         if u.path == "/api/fen/hechos":
@@ -11606,6 +11712,8 @@ def main():
     cargar_clima()
     cargar_rios()
     cargar_exposicion_base()
+    cargar_quebradas()
+    threading.Thread(target=trabajador_quebradas, daemon=True).start()
     threading.Thread(target=trabajador_prediccion, daemon=True).start()
     threading.Thread(target=trabajador_hechos, daemon=True).start()
     threading.Thread(target=trabajador_casos_fen, daemon=True).start()

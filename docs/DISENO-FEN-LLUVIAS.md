@@ -453,3 +453,46 @@ Base pública jmcastagnetto/ubigeo-peru-aumentado (MIT), con datos de INEI y PNU
 
 - Los avisos de casos FEN incluyen las entidades expuestas en la provincia (las 5 con más puntos de atención).
 - El panel de cada provincia las muestra junto con las quejas de la zona.
+
+## 18. Quebradas críticas (implementado)
+
+### Inventario
+
+- **Archivo:** `static/geo/quebradas.json`, generado con `scripts/fen_quebradas.py`. Tiene **42 quebradas**:
+  - **34 de OpenStreetMap**, con su trazo: Lima este, sur y norte, Trujillo, Talara, Tumbes, Piura-Sullana, Arequipa y Tacna. Se excluyen las de menos de 1,5 km y las que no tienen nombre propio.
+  - **8 conocidas sin trazo en OpenStreetMap**, marcadas con "ubicación aproximada": Quirio, Carossio, Mariscal Castilla, Santo Domingo, La Ronda y Los Cóndores (Chosica y Chaclacayo), y Cansas y Tortolitas (Ica).
+- **Datos de cada quebrada:**
+  - **Desembocadura:** el extremo más bajo del cauce.
+  - **Cabecera:** el extremo más alto según la altitud. En las aproximadas, es el punto más alto en un anillo de 3 a 8 km.
+  - **Distrito:** el polígono que contiene la desembocadura.
+
+### Cálculo cada 20 minutos
+
+En la cabecera de cada quebrada se mide la lluvia horaria de Open-Meteo:
+
+- observada: últimas 1, 3 y 24 h;
+- pronosticada: próximas 3 y 6 h.
+
+Las quebradas pueden estar en cuatro estados:
+
+| Estado | Cuándo |
+|---|---|
+| **Activada** | Un hecho de las últimas 24 h de INDECI, noticias o X nombra la quebrada en su provincia |
+| **Probable activación** | Lluvia observada en la cabecera sobre el umbral de activación, o pronóstico de 3 h sobre ese umbral |
+| **Vigilancia** | Lluvia observada sobre el umbral de vigilancia, o pronóstico de 6 h sobre ese umbral |
+| **Normal** | Ninguna de las anteriores |
+
+**Umbrales en la cabecera (editables en `fen.umbrales_quebrada`):**
+
+| Tipo de quebrada | Vigilancia | Probable activación |
+|---|---|---|
+| Costa árida (cabecera bajo 1500 m) | 4 mm en 3 h o 10 mm en 24 h | 8 mm en 3 h o 20 mm en 24 h |
+| Andina | 8 mm en 3 h o 20 mm en 24 h | 15 mm en 3 h o 35 mm en 24 h |
+
+### Uso en el índice y en el mapa
+
+- **Componente "Quebradas" del índice de riesgo:**
+  - Activada: 0,85, como Hecho;
+  - Probable activación: 0,6, como Predicción · modelo, con peso 0,8;
+  - Vigilancia: 0,3, como Predicción · modelo, con peso 0,8.
+- **Mapa:** un triángulo en la desembocadura, con el color de su estado, y una línea punteada hasta la cabecera.

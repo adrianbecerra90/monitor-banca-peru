@@ -1,0 +1,968 @@
+[
+ {
+  "nombre": "Quebrada Pariñas",
+  "zona": "Talara",
+  "ubicacion": "OpenStreetMap (trazo)",
+  "desembocadura": [
+   -4.5148,
+   -81.2688
+  ],
+  "cabecera": [
+   -4.4348,
+   -80.7712
+  ],
+  "elev_cabecera": 527,
+  "elev_desembocadura": 9,
+  "largo_km": 77.8,
+  "distrito": "200701",
+  "provincia": "2007",
+  "distrito_nombre": "Pariñas",
+  "region": "costa",
+  "alias": [
+   "pariñas"
+  ]
+ },
+ {
+  "nombre": "Quebrada Cuylata",
+  "zona": "Tacna",
+  "ubicacion": "OpenStreetMap (trazo)",
+  "desembocadura": [
+   -18.0925,
+   -70.4772
+  ],
+  "cabecera": [
+   -17.9351,
+   -70.3362
+  ],
+  "elev_cabecera": 759,
+  "elev_desembocadura": 129,
+  "largo_km": 43.1,
+  "distrito": "230101",
+  "provincia": "2301",
+  "distrito_nombre": "Tacna",
+  "region": "sierra",
+  "alias": [
+   "cuylata"
+  ]
+ },
+ {
+  "nombre": "Quebrada de Los Molles",
+  "zona": "Tacna",
+  "ubicacion": "OpenStreetMap (trazo)",
+  "desembocadura": [
+   -18.3011,
+   -70.4435
+  ],
+  "cabecera": [
+   -18.094,
+   -70.2551
+  ],
+  "elev_cabecera": 379,
+  "elev_desembocadura": 0,
+  "largo_km": 39.3,
+  "distrito": "230101",
+  "provincia": "2301",
+  "distrito_nombre": "Tacna",
+  "region": "sierra",
+  "alias": [
+   "molles"
+  ]
+ },
+ {
+  "nombre": "Quebrada Huaycoloro",
+  "zona": "Lima este (Chosica, Chaclacayo, Huachipa, SJL)",
+  "ubicacion": "OpenStreetMap (trazo)",
+  "desembocadura": [
+   -11.9899,
+   -76.9029
+  ],
+  "cabecera": [
+   -11.7676,
+   -76.7679
+  ],
+  "elev_cabecera": 1993,
+  "elev_desembocadura": 392,
+  "largo_km": 38.8,
+  "distrito": "150118",
+  "provincia": "1501",
+  "distrito_nombre": "Lurigancho",
+  "region": "costa",
+  "alias": [
+   "huaycoloro"
+  ]
+ },
+ {
+  "nombre": "Quebrada Cauñani",
+  "zona": "Tacna",
+  "ubicacion": "OpenStreetMap (trazo)",
+  "desembocadura": [
+   -18.2123,
+   -70.3614
+  ],
+  "cabecera": [
+   -18.0887,
+   -70.1383
+  ],
+  "elev_cabecera": 574,
+  "elev_desembocadura": 111,
+  "largo_km": 33.4,
+  "distrito": "230101",
+  "provincia": "2301",
+  "distrito_nombre": "Tacna",
+  "region": "sierra",
+  "alias": [
+   "cauñani"
+  ]
+ },
+ {
+  "nombre": "Quebrada Seca Faical",
+  "zona": "Tumbes",
+  "ubicacion": "OpenStreetMap (trazo)",
+  "desembocadura": [
+   -3.7204,
+   -80.2339
+  ],
+  "cabecera": [
+   -3.8227,
+   -80.2602
+  ],
+  "elev_cabecera": 375,
+  "elev_desembocadura": 102,
+  "largo_km": 30.4,
+  "distrito": "240303",
+  "provincia": "2403",
+  "distrito_nombre": "Matapalo",
+  "region": "costa",
+  "alias": [
+   "seca faical"
+  ]
+ },
+ {
+  "nombre": "Quebrada Malanche",
+  "zona": "Lima sur (Lurín a Pucusana)",
+  "ubicacion": "OpenStreetMap (trazo)",
+  "desembocadura": [
+   -12.2958,
+   -76.7326
+  ],
+  "cabecera": [
+   -12.2135,
+   -76.647
+  ],
+  "elev_cabecera": 941,
+  "elev_desembocadura": 351,
+  "largo_km": 27.3,
+  "distrito": "150126",
+  "provincia": "1501",
+  "distrito_nombre": "Punta Hermosa",
+  "region": "costa",
+  "alias": [
+   "malanche"
+  ]
+ },
+ {
+  "nombre": "Quebrada del Diablo",
+  "zona": "Tacna",
+  "ubicacion": "OpenStreetMap (trazo)",
+  "desembocadura": [
+   -17.9481,
+   -70.2537
+  ],
+  "cabecera": [
+   -17.8341,
+   -70.1533
+  ],
+  "elev_cabecera": 1885,
+  "elev_desembocadura": 922,
+  "largo_km": 26.1,
+  "distrito": "230104",
+  "provincia": "2301",
+  "distrito_nombre": "Ciudad Nueva",
+  "region": "sierra",
+  "alias": [
+   "diablo"
+  ]
+ },
+ {
+  "nombre": "Quebrada Samán",
+  "zona": "Piura-Sullana",
+  "ubicacion": "OpenStreetMap (trazo)",
+  "desembocadura": [
+   -4.8831,
+   -80.7683
+  ],
+  "cabecera": [
+   -4.6993,
+   -80.7584
+  ],
+  "elev_cabecera": 101,
+  "elev_desembocadura": 26,
+  "largo_km": 25.9,
+  "distrito": "200605",
+  "provincia": "2006",
+  "distrito_nombre": "Marcavelica",
+  "region": "costa",
+  "alias": [
+   "samán"
+  ]
+ },
+ {
+  "nombre": "Quebrada Caramolle",
+  "zona": "Tacna",
+  "ubicacion": "OpenStreetMap (trazo)",
+  "desembocadura": [
+   -17.9583,
+   -70.2302
+  ],
+  "cabecera": [
+   -17.8644,
+   -70.1583
+  ],
+  "elev_cabecera": 1490,
+  "elev_desembocadura": 827,
+  "largo_km": 16.7,
+  "distrito": "230104",
+  "provincia": "2301",
+  "distrito_nombre": "Ciudad Nueva",
+  "region": "sierra",
+  "alias": [
+   "caramolle"
+  ]
+ },
+ {
+  "nombre": "Quebrada Bicho Prieto",
+  "zona": "Lima sur (Lurín a Pucusana)",
+  "ubicacion": "OpenStreetMap (trazo)",
+  "desembocadura": [
+   -12.1454,
+   -76.7445
+  ],
+  "cabecera": [
+   -12.1575,
+   -76.6244
+  ],
+  "elev_cabecera": 1762,
+  "elev_desembocadura": 662,
+  "largo_km": 15.3,
+  "distrito": "150123",
+  "provincia": "1501",
+  "distrito_nombre": "Pachacamac",
+  "region": "costa",
+  "alias": [
+   "bicho prieto"
+  ]
+ },
+ {
+  "nombre": "Quebrada Cruz de Hueso",
+  "zona": "Lima sur (Lurín a Pucusana)",
+  "ubicacion": "OpenStreetMap (trazo)",
+  "desembocadura": [
+   -12.3486,
+   -76.7391
+  ],
+  "cabecera": [
+   -12.3337,
+   -76.6784
+  ],
+  "elev_cabecera": 385,
+  "elev_desembocadura": 169,
+  "largo_km": 14.9,
+  "distrito": "150127",
+  "provincia": "1501",
+  "distrito_nombre": "Punta Negra",
+  "region": "costa",
+  "alias": [
+   "cruz de hueso"
+  ]
+ },
+ {
+  "nombre": "Quebrada de Katuay",
+  "zona": "Trujillo",
+  "ubicacion": "OpenStreetMap (trazo)",
+  "desembocadura": [
+   -8.0337,
+   -78.847
+  ],
+  "cabecera": [
+   -7.9422,
+   -78.894
+  ],
+  "elev_cabecera": 855,
+  "elev_desembocadura": 315,
+  "largo_km": 13.2,
+  "distrito": "130106",
+  "provincia": "1301",
+  "distrito_nombre": "Laredo",
+  "region": "costa",
+  "alias": [
+   "katuay"
+  ]
+ },
+ {
+  "nombre": "Quebrada Anashuayco",
+  "zona": "Arequipa",
+  "ubicacion": "OpenStreetMap (trazo)",
+  "desembocadura": [
+   -16.3606,
+   -71.6115
+  ],
+  "cabecera": [
+   -16.3264,
+   -71.5862
+  ],
+  "elev_cabecera": 2569,
+  "elev_desembocadura": 2367,
+  "largo_km": 9.2,
+  "distrito": "040104",
+  "provincia": "0401",
+  "distrito_nombre": "Cerro Colorado",
+  "region": "sierra",
+  "alias": [
+   "anashuayco"
+  ]
+ },
+ {
+  "nombre": "Quebrada Alto de Guitarras",
+  "zona": "Trujillo",
+  "ubicacion": "OpenStreetMap (trazo)",
+  "desembocadura": [
+   -8.0849,
+   -78.8539
+  ],
+  "cabecera": [
+   -8.1326,
+   -78.8031
+  ],
+  "elev_cabecera": 988,
+  "elev_desembocadura": 237,
+  "largo_km": 8.7,
+  "distrito": "130106",
+  "provincia": "1301",
+  "distrito_nombre": "Laredo",
+  "region": "costa",
+  "alias": [
+   "alto de guitarras"
+  ]
+ },
+ {
+  "nombre": "Quebrada San Carlos",
+  "zona": "Trujillo",
+  "ubicacion": "OpenStreetMap (trazo)",
+  "desembocadura": [
+   -8.0701,
+   -78.9409
+  ],
+  "cabecera": [
+   -8.0012,
+   -78.9397
+  ],
+  "elev_cabecera": 633,
+  "elev_desembocadura": 161,
+  "largo_km": 8.3,
+  "distrito": "130106",
+  "provincia": "1301",
+  "distrito_nombre": "Laredo",
+  "region": "costa",
+  "alias": [
+   "san carlos"
+  ]
+ },
+ {
+  "nombre": "Quebrada La Cumbre",
+  "zona": "Trujillo",
+  "ubicacion": "OpenStreetMap (trazo)",
+  "desembocadura": [
+   -7.9324,
+   -79.0463
+  ],
+  "cabecera": [
+   -7.9046,
+   -79.0309
+  ],
+  "elev_cabecera": 643,
+  "elev_desembocadura": 342,
+  "largo_km": 7.8,
+  "distrito": "130202",
+  "provincia": "1302",
+  "distrito_nombre": "Chicama",
+  "region": "costa",
+  "alias": [
+   "la cumbre"
+  ]
+ },
+ {
+  "nombre": "Quebrada Algarrobillo",
+  "zona": "Tumbes",
+  "ubicacion": "OpenStreetMap (trazo)",
+  "desembocadura": [
+   -3.524,
+   -80.401
+  ],
+  "cabecera": [
+   -3.5658,
+   -80.3962
+  ],
+  "elev_cabecera": 28,
+  "elev_desembocadura": 3,
+  "largo_km": 7.7,
+  "distrito": "240101",
+  "provincia": "2401",
+  "distrito_nombre": "Tumbes",
+  "region": "costa",
+  "alias": [
+   "algarrobillo"
+  ]
+ },
+ {
+  "nombre": "Quebrada de la Portada",
+  "zona": "Trujillo",
+  "ubicacion": "OpenStreetMap (trazo)",
+  "desembocadura": [
+   -8.0588,
+   -78.8555
+  ],
+  "cabecera": [
+   -8.0265,
+   -78.8984
+  ],
+  "elev_cabecera": 740,
+  "elev_desembocadura": 225,
+  "largo_km": 7.2,
+  "distrito": "130106",
+  "provincia": "1301",
+  "distrito_nombre": "Laredo",
+  "region": "costa",
+  "alias": [
+   "portada"
+  ]
+ },
+ {
+  "nombre": "Quebrada Pedregal",
+  "zona": "Tumbes",
+  "ubicacion": "OpenStreetMap (trazo)",
+  "desembocadura": [
+   -3.5681,
+   -80.4284
+  ],
+  "cabecera": [
+   -3.5892,
+   -80.4152
+  ],
+  "elev_cabecera": 53,
+  "elev_desembocadura": 23,
+  "largo_km": 6.7,
+  "distrito": "240101",
+  "provincia": "2401",
+  "distrito_nombre": "Tumbes",
+  "region": "costa",
+  "alias": [
+   "pedregal"
+  ]
+ },
+ {
+  "nombre": "Quebrada de San Idelfonso",
+  "zona": "Trujillo",
+  "ubicacion": "OpenStreetMap (trazo)",
+  "desembocadura": [
+   -8.0694,
+   -79.0001
+  ],
+  "cabecera": [
+   -8.0371,
+   -78.9662
+  ],
+  "elev_cabecera": 297,
+  "elev_desembocadura": 103,
+  "largo_km": 6.4,
+  "distrito": "130102",
+  "provincia": "1301",
+  "distrito_nombre": "El Porvenir",
+  "region": "costa",
+  "alias": [
+   "san idelfonso"
+  ]
+ },
+ {
+  "nombre": "Quebrada La Encantada",
+  "zona": "Trujillo",
+  "ubicacion": "OpenStreetMap (trazo)",
+  "desembocadura": [
+   -7.9569,
+   -78.9873
+  ],
+  "cabecera": [
+   -7.9396,
+   -78.9923
+  ],
+  "elev_cabecera": 637,
+  "elev_desembocadura": 492,
+  "largo_km": 5.7,
+  "distrito": "130104",
+  "provincia": "1301",
+  "distrito_nombre": "Huanchaco",
+  "region": "costa",
+  "alias": [
+   "la encantada"
+  ]
+ },
+ {
+  "nombre": "Quebrada El Leon",
+  "zona": "Trujillo",
+  "ubicacion": "OpenStreetMap (trazo)",
+  "desembocadura": [
+   -7.966,
+   -78.9815
+  ],
+  "cabecera": [
+   -7.9344,
+   -78.9489
+  ],
+  "elev_cabecera": 995,
+  "elev_desembocadura": 502,
+  "largo_km": 5.5,
+  "distrito": "130104",
+  "provincia": "1301",
+  "distrito_nombre": "Huanchaco",
+  "region": "costa",
+  "alias": [
+   "el leon"
+  ]
+ },
+ {
+  "nombre": "Quebrada Ocorure",
+  "zona": "Lima este (Chosica, Chaclacayo, Huachipa, SJL)",
+  "ubicacion": "OpenStreetMap (trazo)",
+  "desembocadura": [
+   -12.0461,
+   -76.573
+  ],
+  "cabecera": [
+   -12.0122,
+   -76.5445
+  ],
+  "elev_cabecera": 1829,
+  "elev_desembocadura": 1221,
+  "largo_km": 5.5,
+  "distrito": "150702",
+  "provincia": "1507",
+  "distrito_nombre": "Antioquia",
+  "region": "sierra",
+  "alias": [
+   "ocorure"
+  ]
+ },
+ {
+  "nombre": "Quebrada Luey",
+  "zona": "Tumbes",
+  "ubicacion": "OpenStreetMap (trazo)",
+  "desembocadura": [
+   -3.5378,
+   -80.4197
+  ],
+  "cabecera": [
+   -3.565,
+   -80.4239
+  ],
+  "elev_cabecera": 31,
+  "elev_desembocadura": 4,
+  "largo_km": 4.1,
+  "distrito": "240101",
+  "provincia": "2401",
+  "distrito_nombre": "Tumbes",
+  "region": "costa",
+  "alias": [
+   "luey"
+  ]
+ },
+ {
+  "nombre": "Quebrada Paccha",
+  "zona": "Arequipa",
+  "ubicacion": "OpenStreetMap (trazo)",
+  "desembocadura": [
+   -16.3621,
+   -71.613
+  ],
+  "cabecera": [
+   -16.3476,
+   -71.6049
+  ],
+  "elev_cabecera": 2430,
+  "elev_desembocadura": 2363,
+  "largo_km": 3.8,
+  "distrito": "040104",
+  "provincia": "0401",
+  "distrito_nombre": "Cerro Colorado",
+  "region": "sierra",
+  "alias": [
+   "paccha"
+  ]
+ },
+ {
+  "nombre": "Quebrada La Tina",
+  "zona": "Piura-Sullana",
+  "ubicacion": "OpenStreetMap (trazo)",
+  "desembocadura": [
+   -4.8172,
+   -80.7393
+  ],
+  "cabecera": [
+   -4.7894,
+   -80.7472
+  ],
+  "elev_cabecera": 58,
+  "elev_desembocadura": 48,
+  "largo_km": 3.7,
+  "distrito": "200605",
+  "provincia": "2006",
+  "distrito_nombre": "Marcavelica",
+  "region": "costa",
+  "alias": [
+   "la tina"
+  ]
+ },
+ {
+  "nombre": "Quebrada El Pedregal",
+  "zona": "Lima este (Chosica, Chaclacayo, Huachipa, SJL)",
+  "ubicacion": "OpenStreetMap (trazo)",
+  "desembocadura": [
+   -11.9419,
+   -76.7025
+  ],
+  "cabecera": [
+   -11.9157,
+   -76.7046
+  ],
+  "elev_cabecera": 1203,
+  "elev_desembocadura": 848,
+  "largo_km": 3.4,
+  "distrito": "150118",
+  "provincia": "1501",
+  "distrito_nombre": "Lurigancho",
+  "region": "costa",
+  "alias": [
+   "el pedregal"
+  ]
+ },
+ {
+  "nombre": "Quebrada Cucho",
+  "zona": "Trujillo",
+  "ubicacion": "OpenStreetMap (trazo)",
+  "desembocadura": [
+   -8.0084,
+   -78.8483
+  ],
+  "cabecera": [
+   -8.0044,
+   -78.8717
+  ],
+  "elev_cabecera": 622,
+  "elev_desembocadura": 358,
+  "largo_km": 2.8,
+  "distrito": "130110",
+  "provincia": "1301",
+  "distrito_nombre": "Simbal",
+  "region": "costa",
+  "alias": [
+   "cucho"
+  ]
+ },
+ {
+  "nombre": "Quebrada Negrito",
+  "zona": "Tumbes",
+  "ubicacion": "OpenStreetMap (trazo)",
+  "desembocadura": [
+   -3.5335,
+   -80.4025
+  ],
+  "cabecera": [
+   -3.5499,
+   -80.3932
+  ],
+  "elev_cabecera": 23,
+  "elev_desembocadura": 8,
+  "largo_km": 2.5,
+  "distrito": "240101",
+  "provincia": "2401",
+  "distrito_nombre": "Tumbes",
+  "region": "costa",
+  "alias": [
+   "negrito"
+  ]
+ },
+ {
+  "nombre": "Quebrada del Leon",
+  "zona": "Trujillo",
+  "ubicacion": "OpenStreetMap (trazo)",
+  "desembocadura": [
+   -8.066,
+   -78.8571
+  ],
+  "cabecera": [
+   -8.0783,
+   -78.8397
+  ],
+  "elev_cabecera": 291,
+  "elev_desembocadura": 205,
+  "largo_km": 2.5,
+  "distrito": "130106",
+  "provincia": "1301",
+  "distrito_nombre": "Laredo",
+  "region": "costa",
+  "alias": [
+   "leon"
+  ]
+ },
+ {
+  "nombre": "Quebrada Pampa de Lara",
+  "zona": "Lima este (Chosica, Chaclacayo, Huachipa, SJL)",
+  "ubicacion": "OpenStreetMap (trazo)",
+  "desembocadura": [
+   -12.0471,
+   -76.566
+  ],
+  "cabecera": [
+   -12.0639,
+   -76.5716
+  ],
+  "elev_cabecera": 1488,
+  "elev_desembocadura": 1252,
+  "largo_km": 2.0,
+  "distrito": "150702",
+  "provincia": "1507",
+  "distrito_nombre": "Antioquia",
+  "region": "sierra",
+  "alias": [
+   "pampa de lara"
+  ]
+ },
+ {
+  "nombre": "Quebrada Los Ficus",
+  "zona": "Tumbes",
+  "ubicacion": "OpenStreetMap (trazo)",
+  "desembocadura": [
+   -3.5507,
+   -80.4498
+  ],
+  "cabecera": [
+   -3.5593,
+   -80.4418
+  ],
+  "elev_cabecera": 10,
+  "elev_desembocadura": 3,
+  "largo_km": 1.8,
+  "distrito": "240101",
+  "provincia": "2401",
+  "distrito_nombre": "Tumbes",
+  "region": "costa",
+  "alias": [
+   "los ficus"
+  ]
+ },
+ {
+  "nombre": "Quebrada El Nieto",
+  "zona": "Tumbes",
+  "ubicacion": "OpenStreetMap (trazo)",
+  "desembocadura": [
+   -3.5769,
+   -80.4564
+  ],
+  "cabecera": [
+   -3.5757,
+   -80.4432
+  ],
+  "elev_cabecera": 31,
+  "elev_desembocadura": 1,
+  "largo_km": 1.6,
+  "distrito": "240101",
+  "provincia": "2401",
+  "distrito_nombre": "Tumbes",
+  "region": "costa",
+  "alias": [
+   "el nieto"
+  ]
+ },
+ {
+  "nombre": "Quebrada Quirio",
+  "zona": "Lima este (Chosica)",
+  "ubicacion": "aproximada (zona urbana; sin trazo en OpenStreetMap)",
+  "desembocadura": [
+   -11.928,
+   -76.69
+  ],
+  "cabecera": [
+   -11.8559,
+   -76.69
+  ],
+  "elev_cabecera": 2272,
+  "elev_desembocadura": 909,
+  "largo_km": null,
+  "distrito": "150118",
+  "provincia": "1501",
+  "distrito_nombre": "Lurigancho",
+  "region": "costa",
+  "alias": [
+   "quirio"
+  ]
+ },
+ {
+  "nombre": "Quebrada Carossio",
+  "zona": "Lima este (Chosica)",
+  "ubicacion": "aproximada (zona urbana; sin trazo en OpenStreetMap)",
+  "desembocadura": [
+   -11.935,
+   -76.702
+  ],
+  "cabecera": [
+   -11.89,
+   -76.702
+  ],
+  "elev_cabecera": 2177,
+  "elev_desembocadura": 929,
+  "largo_km": null,
+  "distrito": "150118",
+  "provincia": "1501",
+  "distrito_nombre": "Lurigancho",
+  "region": "costa",
+  "alias": [
+   "carossio"
+  ]
+ },
+ {
+  "nombre": "Quebrada Mariscal Castilla",
+  "zona": "Lima este (Chosica)",
+  "ubicacion": "aproximada (zona urbana; sin trazo en OpenStreetMap)",
+  "desembocadura": [
+   -11.946,
+   -76.712
+  ],
+  "cabecera": [
+   -11.8739,
+   -76.712
+  ],
+  "elev_cabecera": 2103,
+  "elev_desembocadura": 822,
+  "largo_km": null,
+  "distrito": "150118",
+  "provincia": "1501",
+  "distrito_nombre": "Lurigancho",
+  "region": "costa",
+  "alias": [
+   "mariscal castilla"
+  ]
+ },
+ {
+  "nombre": "Quebrada Santo Domingo",
+  "zona": "Lima este (Chosica)",
+  "ubicacion": "aproximada (zona urbana; sin trazo en OpenStreetMap)",
+  "desembocadura": [
+   -11.921,
+   -76.678
+  ],
+  "cabecera": [
+   -11.8489,
+   -76.678
+  ],
+  "elev_cabecera": 2486,
+  "elev_desembocadura": 945,
+  "largo_km": null,
+  "distrito": "150118",
+  "provincia": "1501",
+  "distrito_nombre": "Lurigancho",
+  "region": "costa",
+  "alias": [
+   "santo domingo"
+  ]
+ },
+ {
+  "nombre": "Quebrada La Ronda",
+  "zona": "Lima este (Chosica)",
+  "ubicacion": "aproximada (zona urbana; sin trazo en OpenStreetMap)",
+  "desembocadura": [
+   -11.938,
+   -76.695
+  ],
+  "cabecera": [
+   -11.8659,
+   -76.695
+  ],
+  "elev_cabecera": 2490,
+  "elev_desembocadura": 845,
+  "largo_km": null,
+  "distrito": "150118",
+  "provincia": "1501",
+  "distrito_nombre": "Lurigancho",
+  "region": "costa",
+  "alias": [
+   "la ronda"
+  ]
+ },
+ {
+  "nombre": "Quebrada Los Cóndores",
+  "zona": "Lima este (Chaclacayo)",
+  "ubicacion": "aproximada (zona urbana; sin trazo en OpenStreetMap)",
+  "desembocadura": [
+   -11.977,
+   -76.765
+  ],
+  "cabecera": [
+   -11.9995,
+   -76.726
+  ],
+  "elev_cabecera": 1667,
+  "elev_desembocadura": 672,
+  "largo_km": null,
+  "distrito": "150107",
+  "provincia": "1501",
+  "distrito_nombre": "Chaclacayo",
+  "region": "costa",
+  "alias": [
+   "los cóndores"
+  ]
+ },
+ {
+  "nombre": "Quebrada Cansas",
+  "zona": "Ica",
+  "ubicacion": "aproximada (zona urbana; sin trazo en OpenStreetMap)",
+  "desembocadura": [
+   -14.035,
+   -75.7
+  ],
+  "cabecera": [
+   -13.999,
+   -75.6376
+  ],
+  "elev_cabecera": 759,
+  "elev_desembocadura": 456,
+  "largo_km": null,
+  "distrito": "110102",
+  "provincia": "1101",
+  "distrito_nombre": "La Tinguiña",
+  "region": "costa",
+  "alias": [
+   "cansas"
+  ]
+ },
+ {
+  "nombre": "Quebrada Tortolitas",
+  "zona": "Ica",
+  "ubicacion": "aproximada (zona urbana; sin trazo en OpenStreetMap)",
+  "desembocadura": [
+   -14.01,
+   -75.69
+  ],
+  "cabecera": [
+   -13.974,
+   -75.6276
+  ],
+  "elev_cabecera": 1018,
+  "elev_desembocadura": 476,
+  "largo_km": null,
+  "distrito": "110102",
+  "provincia": "1101",
+  "distrito_nombre": "La Tinguiña",
+  "region": "costa",
+  "alias": [
+   "tortolitas"
+  ]
+ }
+]
