@@ -9053,30 +9053,84 @@ def _por_provincia(por_dist):
     return {p: [max(ns), round(100 * sum(1 for n in ns if n == max(ns)) / tot.get(p, 1))] for p, ns in out.items()}
 
 
+FEN_LLUVIA_COD = {"1": "Precipitaciones", "2": "Lluvia en la selva", "3": "Llovizna"}  # cod_fen del WFS de avisos
+
+
+def _wfs_aviso(clave, props="nivel,fech_ini,fech_fin,geom"):
+    url = ("https://idesep.senamhi.gob.pe/geoserver/g_aviso/ows?service=WFS&version=1.0.0&request=GetFeature"
+           f"&typeName=g_aviso:view_aviso&outputFormat=application/json&propertyName={props}"
+           f"&viewparams=qry:{clave}&cql_filter=cod_even%3C%3E13")
+    return json.loads(http_get(url, timeout=150)).get("features") or []
+
+
+def _filas_avisos_wfs():
+    """Sin la web de SENAMHI (no responde desde el servidor en la nube): descubre los avisos en su servidor de mapas
+    probando los números siguientes al último conocido. Devuelve filas con el formato de la tabla de la web."""
+    anio = ahora().astimezone(LIMA).year
+    with _db_lock, db() as con:
+        _tabla_prediccion(con)
+        nros = [int(r[0]) for r in con.execute("SELECT aviso FROM avisos_oficiales WHERE id LIKE ?", (f"%_{anio}",))
+                if str(r[0]).isdigit()]
+    ultimo = max(nros) if nros else CONFIG.get("fen", {}).get("aviso_inicio", 490)
+    filas, vacios = [], 0
+    for nro in range(max(1, ultimo - 6), ultimo + 40):
+        try:
+            feats = _wfs_aviso(f"{nro}_1_{anio}", "nro_aviso,cod_fen,fech_ini,fech_fin")
+        except Exception as e:  # una consulta lenta no corta la búsqueda de los demás números
+            print(f"  FEN aviso {nro}: {type(e).__name__}", flush=True)
+            continue
+        if not feats:
+            vacios += 1
+            if vacios >= 4 and nro > ultimo:
+                break
+            continue
+        vacios = 0
+        p = feats[0]["properties"]
+        if str(p.get("cod_fen")) not in FEN_LLUVIA_COD:
+            continue
+        jornadas = 1
+        while jornadas < 6:
+            try:
+                if not _wfs_aviso(f"{nro}_{jornadas + 1}_{anio}", "nro_aviso"):
+                    break
+            except Exception:
+                break
+            jornadas += 1
+        fin = max(f["properties"].get("fech_fin") or "" for f in feats)
+        if fin and fin < iso(ahora() - timedelta(days=1)) and jornadas == 1:
+            continue
+        filas.append(["v", f"wfs{nro}", anio, FEN_LLUVIA_COD[str(p.get("cod_fen"))].upper(), nro, "",
+                      p.get("fech_ini"), fin, jornadas * 24, 0])
+        time.sleep(1)
+    return filas
+
+
 def fen_avisos():
-    """Avisos de SENAMHI de lluvia vigentes y emitidos: provincias alcanzadas por jornada y nivel (WFS por aviso)."""
-    html_ = http_get("https://www.senamhi.gob.pe/?p=aviso-meteorologico", timeout=60).decode("utf-8", "ignore")
-    m = re.search(r"var AVMET_FILAS\s*=\s*(\[.*?\]);\s*\n", html_, re.S)
-    if not m:
-        raise RuntimeError("no se encontró la lista de avisos en la página de SENAMHI")
-    filas = [f for f in json.loads(m.group(1)) if f[0] in ("v", "e")
-             and re.search(r"PRECIPITAC|LLUVIA|LLOVIZNA|NEVADA|GRANIZ", str(f[3]), re.I)]
+    """Avisos de SENAMHI de lluvia vigentes y emitidos: provincias alcanzadas por jornada y nivel (WFS por aviso).
+    La lista sale de la web de SENAMHI y, si no responde, de su servidor de mapas."""
+    try:
+        html_ = http_get("https://www.senamhi.gob.pe/?p=aviso-meteorologico", timeout=20).decode("utf-8", "ignore")
+        m = re.search(r"var AVMET_FILAS\s*=\s*(\[.*?\]);\s*\n", html_, re.S)
+        if not m:
+            raise RuntimeError("sin lista")
+        filas = [f for f in json.loads(m.group(1)) if f[0] in ("v", "e")
+                 and re.search(r"PRECIPITAC|LLUVIA|LLOVIZNA|NEVADA|GRANIZ", str(f[3]), re.I)]
+    except Exception:
+        filas = _filas_avisos_wfs()
     with _db_lock, db() as con:
         _tabla_prediccion(con)
         hechos = {r[0] for r in con.execute("SELECT id FROM avisos_oficiales")}
     nuevos = 0
     for f in filas:
         _, idw, anio, titulo, nro, _emision, inicio, fin, dur, _nivel = f[:10]
-        url = f"https://www.senamhi.gob.pe/?p=aviso-meteorologico-vigente&a={anio}&b={idw}&c=00&d=SENA"
+        url = (f"https://www.senamhi.gob.pe/?p=aviso-meteorologico-vigente&a={anio}&b={idw}&c=00&d=SENA"
+               if not str(idw).startswith("wfs") else "https://www.senamhi.gob.pe/?p=aviso-meteorologico")
         for j in range(1, max(1, math.ceil((dur or 24) / 24)) + 1):
             clave = f"{nro}_{j}_{anio}"
             if clave in hechos:
                 continue
-            url_wfs = ("https://idesep.senamhi.gob.pe/geoserver/g_aviso/ows?service=WFS&version=1.0.0&request=GetFeature"
-                       "&typeName=g_aviso:view_aviso&outputFormat=application/json&propertyName=nivel,fech_ini,fech_fin,geom"
-                       f"&viewparams=qry:{clave}&cql_filter=cod_even%3C%3E13")
             try:
-                feats = json.loads(http_get(url_wfs, timeout=150)).get("features") or []
+                feats = _wfs_aviso(clave)
             except Exception as e:
                 print(f"  FEN aviso {clave}: {type(e).__name__}", flush=True)
                 continue
@@ -9453,12 +9507,7 @@ def trabajador_hechos():
             if time.time() < prox[k]:
                 continue
             prox[k] = time.time() + cada * 60
-            try:
-                ruta_ok("FEN", ruta, fn())
-            except RutaInactiva as e:
-                ruta_inactiva("FEN", ruta, str(e))
-            except Exception as e:
-                ruta_fallo("FEN", ruta, e)
+            _tarea_con_limite("FEN", ruta, fn, 600)
         try:
             recalcular_certeza()
         except Exception as e:
@@ -9466,23 +9515,36 @@ def trabajador_hechos():
         time.sleep(60)
 
 
+def _tarea_con_limite(fuente, ruta, fn, limite):
+    """Corre fn con un tiempo máximo: si se pasa, la ruta queda con fallas y el trabajador sigue con lo demás (la
+    llamada termina sola en segundo plano por sus propios límites de red)."""
+    ex = ThreadPoolExecutor(max_workers=1)
+    fut = ex.submit(fn)
+    try:
+        ruta_ok(fuente, ruta, fut.result(timeout=limite))
+    except FutTimeout:
+        ruta_fallo(fuente, ruta, RuntimeError(f"tardó más de {limite} s en responder"))
+    except RutaInactiva as e:
+        ruta_inactiva(fuente, ruta, str(e))
+    except Exception as e:
+        ruta_fallo(fuente, ruta, e)
+    finally:
+        ex.shutdown(wait=False)
+
+
 def trabajador_prediccion():
     """Avisos cada 30 min (solo baja los mapas nuevos), peligro de huaicos cada 3 h y ríos cada 6 h."""
     time.sleep(120)
-    prox = {"avisos": 0, "huaicos": 0, "rios": 0}
-    tareas = {"avisos": (fen_avisos, "Avisos de lluvia (SENAMHI)", 30), "huaicos": (fen_huaicos, "Peligro de huaicos (SENAMHI)", 180),
-              "rios": (fen_rios, "Caudal de ríos (GloFAS)", 360)}
+    prox = {"rios": 0, "huaicos": 0, "avisos": 0}
+    tareas = {"rios": (fen_rios, "Caudal de ríos (GloFAS)", 360, 120),
+              "huaicos": (fen_huaicos, "Peligro de huaicos (SENAMHI)", 180, 600),
+              "avisos": (fen_avisos, "Avisos de lluvia (SENAMHI)", 30, 900)}
     while True:
-        for k, (fn, ruta, cada) in tareas.items():
+        for k, (fn, ruta, cada, limite) in tareas.items():
             if time.time() < prox[k]:
                 continue
             prox[k] = time.time() + cada * 60
-            try:
-                ruta_ok("FEN", ruta, fn())
-            except RutaInactiva as e:
-                ruta_inactiva("FEN", ruta, str(e))
-            except Exception as e:
-                ruta_fallo("FEN", ruta, e)
+            _tarea_con_limite("FEN", ruta, fn, limite)
         time.sleep(60)
 
 
