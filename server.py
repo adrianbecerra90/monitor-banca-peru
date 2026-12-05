@@ -9373,8 +9373,16 @@ def _consultas_x_fen():
                         "Cajamarca", "Arequipa", "Ica", "Cusco", "Puno", "Huánuco", "Junín"])
     afect = ('(agencia OR cajero OR oficina OR agente OR banco) (inundada OR inundado OR cerrada OR cerrado OR huaico OR '
              'lluvia OR "sin luz" OR "sin sistema") (Piura OR Tumbes OR Lambayeque OR Trujillo OR Chosica OR Lima OR Perú)')
-    return [f"{base} ({deps}) lang:es", f"{afect} lang:es"]
+    out = [f"{base} ({deps}) lang:es", f"{afect} lang:es"]
+    return out + [q + " lang:es" for q in _consultas_quebradas()]
 
+
+def _consultas_quebradas(por_consulta=12):
+    """Grupos de «("Quebrada Quirio" OR …) (huaico OR huayco OR activó OR lodo)»: X corta las consultas de más de
+    ~500 caracteres."""
+    nombres = sorted({q["nombre"] for q in QUEBRADAS if len(q["nombre"]) <= 40})
+    return ["(" + " OR ".join(f'"{n}"' for n in nombres[i:i + por_consulta]) + ") (huaico OR huayco OR activó OR lodo)"
+            for i in range(0, len(nombres), por_consulta)]
 
 def fen_x():
     """Búsquedas FEN en X por RSSHub (gratis, cuenta secundaria) cada 30 min; si RSSHub está en pausa por límite de
@@ -9418,6 +9426,10 @@ def fen_noticias():
     consultas = ["huaico OR huaicos OR huayco", "inundación OR inundaciones OR desborde",
                  '"lluvias intensas" OR "fuertes lluvias"', 'deslizamiento OR derrumbe OR "activación de quebrada"']
     consultas = [q + " Perú" for q in consultas]  # consultas simples: Google News devuelve mucho más que con listas largas
+    if QUEBRADAS:  # huaicos en las quebradas vigiladas, por nombre (en grupos: Google corta las consultas largas)
+        nombres = sorted({q["nombre"] for q in QUEBRADAS})
+        for i in range(0, len(nombres), 8):
+            consultas.append("(" + " OR ".join(f'"{n}"' for n in nombres[i:i + 8]) + ") (huaico OR huayco OR activó OR lodo)")
     items, errores = [], []
     for q in consultas:
         try:
@@ -9948,8 +9960,15 @@ def fen_quebradas():
         nombres = [normalizar(q["nombre"])] + [f"quebrada {normalizar(a)}" for a in q.get("alias", []) if len(a) >= 4]
         hecho = next((h for h in hechos if h["ubigeo"][:4] == q["provincia"]
                       and any(n in normalizar(h["texto"]) for n in nombres)), None)
+        # un huaico reportado en el mismo distrito de la desembocadura, aunque el reporte no nombre la quebrada
+        en_distrito = None if hecho else next((h for h in hechos if h["peligro"] == "huaico"
+                                               and h["ubigeo"] == q.get("distrito")), None)
         if hecho:
-            estado, motivo = "Activada", f"{hecho['fuente']}: {hecho['texto'][:140]}"
+            estado, motivo = "Activada", f"Huaico o activación reportada en la quebrada · {hecho['fuente']}: {hecho['texto'][:120]}"
+        elif en_distrito:
+            hecho = en_distrito
+            estado, motivo = "Activada", (f"Huaico reportado en {q.get('distrito_nombre')} (el reporte no nombra la quebrada) · "
+                                          f"{hecho['fuente']}: {hecho['texto'][:110]}")
         elif h3 >= u["activacion"][0] or h24 >= u["activacion"][1]:
             estado, motivo = "Probable activación", f"{h3:.0f} mm en 3 h / {h24:.0f} mm en 24 h en la cabecera"
         elif p3 >= u["activacion"][0]:
