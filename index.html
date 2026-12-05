@@ -51,6 +51,17 @@ body[data-vista="monitoreo"] [data-vistas]:not([data-vistas~="monitoreo"]),body[
 body[data-vista="ciber"] [data-vistas]:not([data-vistas~="ciber"]),body[data-vista="sistema"] [data-vistas]:not([data-vistas~="sistema"]),
 body[data-vista="casos"] [data-vistas]:not([data-vistas~="casos"]){display:none}
 body[data-vista="casos"] .grid{display:none}
+body[data-vista="fen"] [data-vistas]:not([data-vistas~="fen"]){display:none}
+body[data-vista="fen"] .grid{display:none}
+.fen-franja{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;margin-bottom:12px}
+.fen-franja .card{margin:0}
+.fen-k{font-size:26px;font-weight:700;line-height:1.1;margin:4px 0;font-variant-numeric:tabular-nums}
+.fen-tag{display:inline-block;font-size:11px;padding:1px 7px;border-radius:10px;background:var(--chip);color:var(--ink2);margin-left:6px;font-weight:500}
+#fen-mapa{height:min(68vh,620px);border-radius:8px;border:1px solid var(--line);background:var(--chip);position:relative;isolation:isolate;z-index:0}
+.fen-ctl{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}
+.fen-ctl select,.fen-ctl input{max-width:100%}
+.fen-leyenda img{max-width:100%;background:#fff;border-radius:4px;margin-top:6px}
+@media (max-width:640px){#fen-mapa{height:60vh}.fen-k{font-size:22px}}
 .casos-f{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:10px}.casos-f button.on{background:var(--acc);color:#fff;border-color:var(--acc)}
 .tcasos{width:100%;border-collapse:collapse;font-size:13px}.tcasos th{text-align:left;color:var(--muted);font-weight:600;font-size:12px;padding:6px;border-bottom:1px solid var(--line)}
 .tcasos td{padding:8px 6px;border-bottom:1px solid var(--line);vertical-align:top}.tcasos tr.fila{cursor:pointer}.tcasos tr.fila:hover{background:var(--chip)}
@@ -201,7 +212,7 @@ body.lector .solo-admin,body.lector #fuentes button,body.lector .hist-card{displ
   <div id="aviso-pausa"></div>
   <div id="picos"></div><div id="alerta-x"></div>
   <nav class="vistas" role="tablist" aria-label="Secciones del panel">
-    <button role="tab" data-vista="monitoreo">Monitoreo</button><button role="tab" data-vista="ciber">🛡️ Ciberseguridad <span class="badge" id="vista-ciber-n" hidden></span></button><button role="tab" data-vista="analisis">Análisis</button><button role="tab" data-vista="casos">📁 Casos <span class="badge" id="vista-casos-n" hidden></span></button><button role="tab" data-vista="sistema">Sistema</button>
+    <button role="tab" data-vista="monitoreo">Monitoreo</button><button role="tab" data-vista="ciber">🛡️ Ciberseguridad <span class="badge" id="vista-ciber-n" hidden></span></button><button role="tab" data-vista="analisis">Análisis</button><button role="tab" data-vista="fen">🌧️ FEN y lluvias</button><button role="tab" data-vista="casos">📁 Casos <span class="badge" id="vista-casos-n" hidden></span></button><button role="tab" data-vista="sistema">Sistema</button>
   </nav>
   <div id="ciber-resumen" data-vistas="monitoreo analisis"></div>
 
@@ -230,6 +241,24 @@ body.lector .solo-admin,body.lector #fuentes button,body.lector .hist-card{displ
     <div class="card kpi"><div class="n" id="k-pos" style="color:var(--pos)">–</div><div class="l">Positivas</div></div>
     <div class="card kpi"><div class="n" id="k-net">–</div><div class="l">Sentimiento neto (% positivas − % negativas)</div><div class="sub" id="k-net-var" style="margin-top:2px"></div><div id="k-net-spark" style="margin-top:4px"></div></div>
     <div class="card kpi"><div class="n" id="k-quejas">–</div><div class="l">Quejas · <b id="k-graves" style="color:var(--neg)">–</b> graves</div></div>
+  </div>
+
+  <div data-vistas="fen" id="sec-fen">
+    <div class="fen-franja" id="fen-franja"><div class="card"><span class="sub">Cargando el estado del FEN…</span></div></div>
+    <div class="card">
+      <h2>Mapa del Perú · lluvias y peligros</h2>
+      <div class="fen-ctl">
+        <label>Capa oficial <select id="fen-capa"><option value="">Ninguna</option></select></label>
+        <label>Horizonte <select id="fen-hor"></select></label>
+        <label>Opacidad <input type="range" id="fen-op" min="20" max="100" value="70" aria-label="Opacidad de la capa"></label>
+        <span class="sub" id="fen-capa-tag"></span>
+      </div>
+      <div id="fen-mapa" role="region" aria-label="Mapa del Perú"></div>
+      <div class="fen-ctl" style="margin-top:10px"><label style="flex:1;min-width:220px">Ubicar un texto <input id="fen-txt" style="width:100%" placeholder="Ej.: huaico en Chosica, se inundó la agencia de Sullana"></label><button id="fen-ubicar">Ubicar</button></div>
+      <div class="sub" id="fen-ubic"></div>
+      <div class="fen-leyenda" id="fen-leyenda"></div>
+      <div class="sub" style="margin-top:6px">Las capas oficiales se muestran tal como las publica SENAMHI. Próximas fases: lluvia observada y su anomalía por provincia, pronóstico, avisos, reportes de INDECI, comentarios en X y exposición de las entidades.</div>
+    </div>
   </div>
 
   <div data-vistas="casos" class="card" id="sec-casos">
@@ -401,6 +430,69 @@ body.lector .solo-admin,body.lector #fuentes button,body.lector .hist-card{displ
 </section>
 <script>
 const $=s=>document.querySelector(s);
+// ---------- FEN y lluvias (docs/DISENO-FEN-LLUVIAS.md · fases F0 y F1) ----------
+let FEN=null,FMAP=null,FPROV=null,FWMS=null,FMARCA=null,FLEAF=null;
+function cargarLeaflet(){if(FLEAF)return FLEAF;FLEAF=new Promise((ok,mal)=>{const l=document.createElement('link');l.rel='stylesheet';l.href='/static/vendor/leaflet/leaflet.css';document.head.appendChild(l);
+  const s=document.createElement('script');s.src='/static/vendor/leaflet/leaflet.js';s.onload=ok;s.onerror=mal;document.head.appendChild(s)});return FLEAF}
+function sparkFen(vals,umbrales,etiqueta){if(!vals.length)return '';const W=220,H=44,mn=Math.min(0,...vals,...umbrales),mx=Math.max(0,...vals,...umbrales),x=i=>i*W/(vals.length-1||1),y=v=>H-2-(v-mn)/((mx-mn)||1)*(H-4);
+  const lin=umbrales.map(u=>`<line x1="0" x2="${W}" y1="${y(u).toFixed(1)}" y2="${y(u).toFixed(1)}" stroke="var(--line)" stroke-dasharray="3 3"/>`).join('');
+  const d=vals.map((v,i)=>(i?'L':'M')+x(i).toFixed(1)+','+y(v).toFixed(1)).join('');
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}" role="img" aria-label="${esc(etiqueta)}"><line x1="0" x2="${W}" y1="${y(0).toFixed(1)}" y2="${y(0).toFixed(1)}" stroke="var(--muted)" stroke-width=".6"/>${lin}<path d="${d}" fill="none" stroke="var(--ink2)" stroke-width="2" stroke-linejoin="round"/><circle cx="${x(vals.length-1).toFixed(1)}" cy="${y(vals[vals.length-1]).toFixed(1)}" r="3.5" fill="var(--ink)"/></svg>`}
+function pintarFranjaFen(){const f=FEN,el=$('#fen-franja');if(!f||!el)return;
+  const ic=f.icen.ultimo,n12=f.nino12.ultimo,en=f.enfen;
+  const mes=m=>new Date(m+'-15').toLocaleDateString('es-PE',{month:'long',year:'numeric'});
+  const sem=d=>new Date(d+'T12:00:00').toLocaleDateString('es-PE',{day:'numeric',month:'short'});
+  const ruta=n=>{const r=(f.rutas||{})[n];if(!r||r.ok)return '';const[t,d]=estadoStd(r);return `<div class="sub">${chipStd(t,d,n)}</div>`};
+  el.innerHTML=`<div class="card"><h2 style="margin:0">ENFEN<span class="fen-tag">Proyección</span></h2>
+      ${en?`<div class="fen-k" style="font-size:19px">${esc(en.estado)}${en.magnitud?' · '+esc(en.magnitud):''}</div><div class="sub">Comunicado del ${esc(new Date(en.fecha+'T12:00:00').toLocaleDateString('es-PE',{day:'numeric',month:'long',year:'numeric'}))}${en.url&&segura(en.url)?` · <a href="${esc(en.url)}" target="_blank" rel="noopener">ver</a>`:''}</div>`
+        :'<div class="fen-k" style="font-size:17px">Sin comunicado registrado</div><div class="sub">El sitio del ENFEN no deja leerlo por programa: regístralo aquí.</div>'}
+      <details class="solo-admin" style="margin-top:6px"><summary class="sub">Registrar comunicado</summary>
+        <div class="fen-ctl"><select id="enfen-estado">${f.estados_enfen.map(x=>`<option>${esc(x)}</option>`).join('')}</select>
+        <select id="enfen-mag">${f.magnitudes.map(x=>`<option value="${esc(x)}">${x?esc(x):'(sin magnitud)'}</option>`).join('')}</select>
+        <input type="date" id="enfen-fecha"><input id="enfen-url" placeholder="Enlace https://…" style="flex:1;min-width:160px"><button id="enfen-ok">Guardar</button><span class="sub" id="enfen-msg"></span></div></details></div>
+    <div class="card"><h2 style="margin:0">ICEN · Índice Costero El Niño<span class="fen-tag">Hecho · océano</span></h2>
+      ${ic?`<div class="fen-k">${ic.valor>0?'+':''}${ic.valor.toFixed(2)}</div><div class="sub"><b>${esc(ic.categoria)}</b> · ${esc(mes(ic.mes))}${f.icen.meses_calidos_seguidos>=2?` · ${f.icen.meses_calidos_seguidos} meses cálidos seguidos`:''}</div>
+        ${sparkFen(f.icen.serie.map(x=>x.valor),[0.4,1.0,1.7,3.0],'ICEN últimos 24 meses')}<div class="sub">Últimos 24 meses · líneas: umbrales débil, moderado, fuerte y extraordinario · fuente IGP</div>`:'<div class="sub">Sin datos todavía</div>'}${ruta('ICEN (IGP)')}</div>
+    <div class="card"><h2 style="margin:0">Niño 1+2 · mar frente al Perú<span class="fen-tag">Hecho · océano</span></h2>
+      ${n12?`<div class="fen-k">${n12.anomalia>0?'+':''}${n12.anomalia.toFixed(1)} °C</div><div class="sub">Anomalía de la temperatura del mar · semana del ${esc(sem(n12.semana))}${f.nino34?` · Niño 3.4: ${f.nino34.anomalia>0?'+':''}${f.nino34.anomalia.toFixed(1)} °C`:''}</div>
+        ${sparkFen(f.nino12.serie.map(x=>x.anomalia),[],'Niño 1+2 últimas 26 semanas')}<div class="sub">Últimas 26 semanas · fuente NOAA CPC</div>`:'<div class="sub">Sin datos todavía</div>'}${ruta('Niño 1+2 (NOAA)')}</div>`;
+  const ok=$('#enfen-ok');if(ok){$('#enfen-fecha').value=new Date().toISOString().slice(0,10);
+    ok.onclick=async()=>{const b={estado:$('#enfen-estado').value,magnitud:$('#enfen-mag').value,fecha:$('#enfen-fecha').value,url:$('#enfen-url').value.trim()};
+      const r=await fetch('/api/fen/enfen',{method:'POST',headers:{'X-Monitor':'1','Content-Type':'application/json'},body:JSON.stringify(b)}).then(r=>r.json()).catch(e=>({error:String(e)}));
+      if(r.error){$('#enfen-msg').textContent='⚠ '+r.error;return}abrirFen(true)}}}
+function capaFen(){if(!FMAP)return;if(FWMS){FMAP.removeLayer(FWMS);FWMS=null}
+  const c=FEN.capas_senamhi[$('#fen-capa').value],hs=$('#fen-hor');
+  if(!c){hs.innerHTML='';$('#fen-leyenda').innerHTML='';$('#fen-capa-tag').textContent='';return}
+  if(!hs.dataset.capa||hs.dataset.capa!==$('#fen-capa').value){hs.innerHTML=Object.keys(c.horizontes).map(h=>`<option>${esc(h)}</option>`).join('');hs.dataset.capa=$('#fen-capa').value}
+  const capa=c.horizontes[hs.value]||Object.values(c.horizontes)[0];
+  FWMS=L.tileLayer.wms('https://idesep.senamhi.gob.pe/geoserver/wms',{layers:capa,format:'image/png',transparent:true,opacity:$('#fen-op').value/100,attribution:'SENAMHI'}).addTo(FMAP);
+  if(FPROV)FPROV.bringToFront();
+  $('#fen-capa-tag').innerHTML=`<span class="fen-tag" style="margin:0">${esc(c.etiqueta)}</span>`;
+  $('#fen-leyenda').innerHTML=`<div class="sub">Leyenda de SENAMHI · ${esc(c.titulo)} · ${esc(hs.value)}</div><img alt="Leyenda de la capa" src="https://idesep.senamhi.gob.pe/geoserver/wms?service=WMS&request=GetLegendGraphic&format=image/png&layer=${encodeURIComponent(capa)}">`}
+async function iniciarMapaFen(){if(FMAP){setTimeout(()=>FMAP.invalidateSize(),0);return}
+  try{await cargarLeaflet()}catch(e){$('#fen-mapa').innerHTML='<p class="sub" style="padding:12px">No se pudo cargar el mapa.</p>';return}
+  const oscuro=document.documentElement.dataset.theme==='dark'||(!document.documentElement.dataset.theme&&matchMedia('(prefers-color-scheme: dark)').matches);
+  FMAP=L.map('fen-mapa',{zoomSnap:.5,minZoom:4,maxZoom:13}).setView([-9.3,-75],5);
+  FMAP.attributionControl.addAttribution('Límites: INEI (vía juaneladio/peru-geojson)');
+  const [dep,prov]=await Promise.all(['departamentos','provincias'].map(n=>fetch('/static/geo/'+n+'.json').then(r=>r.json())));
+  // fondo propio: el Perú relleno sobre el color del mar (sin teselas de terceros ni claves)
+  const css=getComputedStyle(document.documentElement);
+  FMAP.createPane('fondo').style.zIndex=150;  // debajo de las capas de SENAMHI (las teselas van en el 200)
+  L.geoJSON(dep,{pane:'fondo',style:{color:oscuro?'#c3c2b7':'#52514e',weight:0,fillColor:css.getPropertyValue('--surface').trim(),fillOpacity:1},interactive:false}).addTo(FMAP);
+  L.geoJSON(dep,{style:{color:oscuro?'#c3c2b7':'#52514e',weight:1.4,fill:false},interactive:false}).addTo(FMAP);
+  FPROV=L.geoJSON(prov,{style:{color:oscuro?'#8f8e88':'#7a7974',weight:.6,fillOpacity:0},
+    onEachFeature:(ft,ly)=>ly.on('click',()=>ly.bindPopup(`<b>${esc(ft.properties.n)}</b><br><span class="sub">Provincia · ubigeo ${esc(ft.properties.u)}</span>`).openPopup())}).addTo(FMAP);
+  const sel=$('#fen-capa');sel.innerHTML='<option value="">Ninguna</option>'+Object.entries(FEN.capas_senamhi).map(([k,c])=>`<option value="${esc(k)}">${esc(c.titulo)}</option>`).join('');
+  sel.onchange=capaFen;$('#fen-hor').onchange=capaFen;$('#fen-op').oninput=()=>FWMS&&FWMS.setOpacity($('#fen-op').value/100);
+  $('#fen-ubicar').onclick=async()=>{const t=$('#fen-txt').value.trim();if(!t)return;
+    const r=await fetch('/api/fen/ubicar?texto='+encodeURIComponent(t)).then(r=>r.json());const L_=r.lugares||[];
+    if(FMARCA){FMAP.removeLayer(FMARCA);FMARCA=null}
+    $('#fen-ubic').innerHTML=L_.length?'Ubicado en: '+L_.map(z=>`<b>${esc(z.nombre)}</b> (${z.nivel==='dist'?'distrito':z.nivel==='prov'?'provincia':'departamento'}${z.provincia&&z.nivel==='dist'?', '+esc(z.provincia):''}, ${esc(z.departamento)}${z.confianza==='baja'?', ubicación dudosa':''})`).join(' · '):'No se reconoció ningún lugar del Perú en el texto.';
+    const ubs=new Set(L_.map(z=>z.ubigeo.slice(0,4)));const feats=prov.features.filter(f=>ubs.has(f.properties.u)||L_.some(z=>z.nivel==='depa'&&f.properties.u.startsWith(z.ubigeo)));
+    if(feats.length){FMARCA=L.geoJSON({type:'FeatureCollection',features:feats},{style:{color:getComputedStyle(document.documentElement).getPropertyValue('--acc').trim()||'#2a78d6',weight:2.5,fillOpacity:.15},interactive:false}).addTo(FMAP);FMAP.fitBounds(FMARCA.getBounds(),{maxZoom:9,padding:[20,20]})}};
+  $('#fen-txt').onkeydown=e=>{if(e.key==='Enter')$('#fen-ubicar').click()}}
+async function abrirFen(recargar){if(!FEN||recargar){try{FEN=await fetch('/api/fen/resumen').then(r=>r.json())}catch(e){return}}
+  pintarFranjaFen();iniciarMapaFen()}
 // ---------- sesión ----------
 let YO=null;
 const _fetch=window.fetch.bind(window);
@@ -914,10 +1006,11 @@ function marcarCiberVisto(){let cambio=false;CIBER_IDS.forEach(i=>{if(!CIBER_VIS
   if(!cambio)return;try{localStorage.setItem('monitor.ciber.vistos',JSON.stringify([...CIBER_VISTOS].slice(-1000)))}catch(e){}
   const bd=$('#vista-ciber-n');bd.hidden=true;$('#ciber-resumen').innerHTML=''}
 let VISTA='monitoreo';
-function abrirVista(v,guardar=true){if(!['monitoreo','ciber','analisis','casos','sistema'].includes(v))v='monitoreo';VISTA=v;document.body.dataset.vista=v;
+function abrirVista(v,guardar=true){if(!['monitoreo','ciber','analisis','fen','casos','sistema'].includes(v))v='monitoreo';VISTA=v;document.body.dataset.vista=v;
   document.querySelectorAll('.vistas [role=tab]').forEach(b=>b.setAttribute('aria-selected',b.dataset.vista===v?'true':'false'));
   if(guardar){try{localStorage.setItem('monitor.vista',v)}catch(e){}history.replaceState(null,'',v==='monitoreo'?location.pathname:'#'+v)}
   if(v==='ciber'&&typeof marcarCiberVisto==='function')marcarCiberVisto();
+  if(v==='fen')abrirFen();
   if(v==='monitoreo'||v==='analisis')setTimeout(()=>window.dispatchEvent(new Event('resize')),0)}
 document.querySelectorAll('.vistas [role=tab]').forEach(b=>b.onclick=()=>{abrirVista(b.dataset.vista);window.scrollTo({top:0})});
 $('#fm-detalle').onclick=e=>{e.preventDefault();abrirVista('sistema')};

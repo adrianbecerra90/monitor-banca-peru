@@ -25,6 +25,7 @@ import base64
 import csv
 import gc
 import glob
+import gzip
 import http.cookiejar
 import hashlib
 import hmac
@@ -8552,6 +8553,276 @@ def datos_trends():
             "alertas": alertas, "actualizado": ESTADO["trends"].get("actualizado"), "grupo_alertas": fallas}
 
 
+# --------------------------------------------------------------------------
+# FEN: lluvias y afectación operativa (diseño en docs/DISENO-FEN-LLUVIAS.md). Fases F0 (base geográfica y
+# nomenclátor) y F1 (proyección: ICEN del IGP, Niño 1+2 de NOAA y estado del ENFEN).
+# --------------------------------------------------------------------------
+
+DIR_STATIC = os.path.join(BASE, "static")
+TIPOS_STATIC = {".js": "application/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
+                ".png": "image/png", ".json": "application/json; charset=utf-8"}
+_STATIC_CACHE = {}
+
+
+def leer_static(rel):
+    """(bytes, bytes_gzip, tipo) de un archivo de static/, o None. Solo extensiones conocidas y dentro de la carpeta."""
+    raiz = os.path.realpath(DIR_STATIC)
+    ruta = os.path.realpath(os.path.join(raiz, rel))
+    ext = os.path.splitext(ruta)[1].lower()
+    if not ruta.startswith(raiz + os.sep) or ext not in TIPOS_STATIC or not os.path.isfile(ruta):
+        return None
+    if ruta not in _STATIC_CACHE:
+        with open(ruta, "rb") as f:
+            datos = f.read()
+        _STATIC_CACHE[ruta] = (datos, gzip.compress(datos, 6) if ext != ".png" else None, TIPOS_STATIC[ext])
+    return _STATIC_CACHE[ruta]
+
+
+# Zonas (ubigeo INEI) y nomenclátor: de un texto ("huaico en Chosica") a ubigeos
+ZONAS = {}
+_NOMBRES = {}        # nombre normalizado -> [ubigeos]
+_RE_NOMBRES = None
+FEN_ALIAS = {"chosica": "150118", "carapongo": "150118", "cajamarquilla": "150118", "huaycan": "150103",
+             "santa clara": "150103", "jicamarca": "150118", "cercado de lima": "150101", "lima cercado": "150101",
+             "cieneguilla": "150109", "chaclacayo": "150107", "punta hermosa": "150126", "sjl": "150132",
+             "sjm": "150133", "vmt": "150143", "lima norte": "1501", "lima sur": "1501", "lima este": "1501",
+             "cono norte": "1501"}
+# nombres que también son palabras comunes: solo cuentan si en el texto aparece además su departamento o provincia
+FEN_AMBIGUOS = {"independencia", "progreso", "libertad", "union", "la union", "victoria", "la victoria", "esperanza",
+                "la esperanza", "santa", "paz", "la paz", "pueblo nuevo", "nueva", "florida", "la florida", "alto",
+                "bella vista", "buenos aires", "san juan", "santa rosa", "san jose", "san pedro", "san pablo",
+                "santa maria", "san martin", "san miguel", "santa ana", "la punta", "pampas", "huanca", "colca",
+                "condorcanqui", "carmen", "el carmen", "rio", "lagunas", "nazca", "tambo", "el alto", "santiago",
+                "la cruz", "pucara", "la oroya", "ancon", "yauli", "huaral", "puerto", "lucanas", "chilca"}
+
+
+def cargar_zonas():
+    global _RE_NOMBRES
+    ruta = os.path.join(DIR_STATIC, "geo", "zonas.json")
+    try:
+        with open(ruta, encoding="utf-8") as f:
+            lista = json.load(f)
+    except (OSError, ValueError):
+        print("  FEN: falta static/geo/zonas.json (scripts/fen_geo.py)", flush=True)
+        return
+    ZONAS.clear()
+    _NOMBRES.clear()
+    for z in lista:
+        ZONAS[z["ubigeo"]] = z
+        n = normalizar(z["nombre"]).strip()
+        if len(n) >= 4:
+            _NOMBRES.setdefault(n, []).append(z["ubigeo"])
+    alias = {**FEN_ALIAS, **CONFIG.get("fen", {}).get("alias", {})}
+    for a, ub in alias.items():
+        if ub in ZONAS and ub not in _NOMBRES.get(normalizar(a), []):
+            _NOMBRES.setdefault(normalizar(a), []).append(ub)
+    claves = sorted(_NOMBRES, key=len, reverse=True)
+    _RE_NOMBRES = re.compile(r"(?<![a-z0-9])(" + "|".join(re.escape(k) for k in claves) + r")(?![a-z0-9])")
+
+
+def ubicar(texto):
+    """Lugares del Perú mencionados en un texto: [{ubigeo, nivel, nombre, departamento, confianza}], del más
+    específico al más general. Un nombre repetido (p. ej. "Santa Rosa") se resuelve con el departamento o la
+    provincia que aparezca en el mismo texto; si no hay pista, se descarta (o se baja a departamento)."""
+    if not _RE_NOMBRES or not texto:
+        return []
+    t = normalizar(texto)
+    hallados = {m.group(1) for m in _RE_NOMBRES.finditer(t)}
+    if not hallados:
+        return []
+    deps_txt = {ZONAS[u]["departamento"] for h in hallados for u in _NOMBRES[h] if ZONAS[u]["nivel"] == "depa"}
+    provs_txt = {ZONAS[u]["nombre"] for h in hallados for u in _NOMBRES[h] if ZONAS[u]["nivel"] == "prov"}
+    out = {}
+    for h in hallados:
+        ubs = _NOMBRES[h]
+        con_pista = [u for u in ubs if ZONAS[u]["departamento"] in deps_txt and ZONAS[u]["nivel"] != "depa"
+                     or (ZONAS[u].get("provincia") in provs_txt and ZONAS[u]["nivel"] == "dist")]
+        if h in FEN_AMBIGUOS and not con_pista:
+            continue
+        if len(ubs) == 1:
+            elegidos, conf = ubs, "alta"
+        elif con_pista:
+            elegidos, conf = con_pista[:1], "alta"
+        else:  # mismo nombre en departamento, provincia y distrito (Piura, Lima…): el más amplio
+            orden = {"depa": 0, "prov": 1, "dist": 2}
+            nivel_min = min(orden[ZONAS[u]["nivel"]] for u in ubs)
+            elegidos = [u for u in ubs if orden[ZONAS[u]["nivel"]] == nivel_min]
+            conf = "alta" if len(elegidos) == 1 else "baja"
+            elegidos = elegidos[:1]
+        for u in elegidos:
+            z = ZONAS[u]
+            out[u] = {"ubigeo": u, "nivel": z["nivel"], "nombre": z["nombre"], "departamento": z["departamento"],
+                      "provincia": z.get("provincia"), "confianza": conf}
+    # si hay un distrito, sus provincia y departamento sobran
+    especificos = [u for u in out if out[u]["nivel"] == "dist"]
+    for u in list(out):
+        if any(e != u and e.startswith(u) for e in especificos + [x for x in out if out[x]["nivel"] == "prov"]):
+            del out[u]
+    return sorted(out.values(), key=lambda z: -len(z["ubigeo"]))
+
+
+def provincia_de(ubigeo):
+    """Ubigeo de provincia (4 dígitos) de un ubigeo de distrito o provincia; None para un departamento."""
+    return ubigeo[:4] if ubigeo and len(ubigeo) >= 4 else None
+
+
+# Proyección: índices del FEN
+ESTADOS_ENFEN = ["No activo", "Vigilancia de El Niño costero", "Alerta de El Niño costero",
+                 "Vigilancia de La Niña costera", "Alerta de La Niña costera"]
+MAGNITUDES_FEN = ["", "débil", "moderada", "fuerte", "extraordinaria"]
+
+
+def _tabla_fen(con):
+    con.execute("CREATE TABLE IF NOT EXISTS enso (fecha TEXT, indice TEXT, valor REAL, fuente TEXT, "
+                "PRIMARY KEY (fecha, indice))")
+    con.execute("CREATE TABLE IF NOT EXISTS enfen_estado (fecha TEXT PRIMARY KEY, estado TEXT, magnitud TEXT, "
+                "texto TEXT, url TEXT, registrado_por TEXT)")
+
+
+def icen_categoria(v):
+    """Condición según el ICEN (umbrales de la nota técnica del ENFEN; editables en config fen.icen_umbrales)."""
+    u = CONFIG.get("fen", {}).get("icen_umbrales") or {"calida_debil": 0.4, "calida_moderada": 1.0,
+                                                       "calida_fuerte": 1.7, "calida_extraordinaria": 3.0,
+                                                       "fria_debil": -1.0, "fria_moderada": -1.2, "fria_fuerte": -1.4}
+    if v is None:
+        return None
+    if v > u["calida_extraordinaria"]:
+        return "Cálida extraordinaria"
+    if v > u["calida_fuerte"]:
+        return "Cálida fuerte"
+    if v > u["calida_moderada"]:
+        return "Cálida moderada"
+    if v > u["calida_debil"]:
+        return "Cálida débil"
+    if v < u["fria_fuerte"]:
+        return "Fría fuerte"
+    if v < u["fria_moderada"]:
+        return "Fría moderada"
+    if v < u["fria_debil"]:
+        return "Fría débil"
+    return "Neutra"
+
+
+_MESES_EN = {m: i for i, m in enumerate(("JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT",
+                                         "NOV", "DEC"), 1)}
+
+
+def fen_proyeccion():
+    """ICEN (IGP, mensual) y Niño 1+2 / Niño 3.4 (NOAA CPC, semanal) a la tabla enso."""
+    filas = []
+    try:
+        txt = http_get("http://met.igp.gob.pe/datos/ICEN.txt", timeout=30).decode("utf-8", "ignore")
+        n = 0
+        for linea in txt.splitlines():
+            m = re.match(r"\s*(\d{4})\s+(\d{1,2})\s+(-?\d+(?:\.\d+)?)\s*$", linea)
+            if m:
+                filas.append((f"{m.group(1)}-{int(m.group(2)):02d}-01", "ICEN", float(m.group(3)), "IGP"))
+                n += 1
+        if not n:
+            raise RuntimeError("formato del ICEN no reconocido")
+        ruta_ok("FEN", "ICEN (IGP)", f"{n} meses; último {filas[-1][0][:7]}: {filas[-1][2]:+.2f}")
+    except Exception as e:
+        ruta_fallo("FEN", "ICEN (IGP)", e)
+    try:
+        txt = http_get("https://www.cpc.ncep.noaa.gov/data/indices/wksst9120.for", timeout=30).decode("ascii", "ignore")
+        n = 0
+        for linea in txt.splitlines()[-160:]:  # ~3 años de semanas
+            m = re.match(r"\s*(\d{2})([A-Z]{3})(\d{4})\s+([\d.]+)\s*(-?[\d.]+)\s+([\d.]+)\s*(-?[\d.]+)\s+([\d.]+)\s*"
+                         r"(-?[\d.]+)", linea)
+            if m and m.group(2) in _MESES_EN:
+                f = f"{m.group(3)}-{_MESES_EN[m.group(2)]:02d}-{m.group(1)}"
+                filas += [(f, "NINO12_SSTA", float(m.group(5)), "NOAA CPC"),
+                          (f, "NINO12_SST", float(m.group(4)), "NOAA CPC"),
+                          (f, "NINO34_SSTA", float(m.group(9)), "NOAA CPC")]
+                n += 1
+        if not n:
+            raise RuntimeError("formato de NOAA no reconocido")
+        ult = [x for x in filas if x[1] == "NINO12_SSTA"][-1]
+        ruta_ok("FEN", "Niño 1+2 (NOAA)", f"{n} semanas; última {ult[0]}: {ult[2]:+.1f} °C")
+    except Exception as e:
+        ruta_fallo("FEN", "Niño 1+2 (NOAA)", e)
+    if filas:
+        with _db_lock, db() as con:
+            _tabla_fen(con)
+            con.executemany("INSERT OR REPLACE INTO enso VALUES (?, ?, ?, ?)", filas)
+    return len(filas)
+
+
+def registrar_enfen(d, usuario):
+    estado = str(d.get("estado", ""))
+    magnitud = str(d.get("magnitud", ""))
+    if estado not in ESTADOS_ENFEN:
+        raise ValueError("Estado no válido")
+    if magnitud not in MAGNITUDES_FEN:
+        raise ValueError("Magnitud no válida")
+    fecha = str(d.get("fecha") or _hoy_lima().isoformat())[:10]
+    datetime.fromisoformat(fecha)
+    url = str(d.get("url", ""))[:400]
+    if url and not url.startswith("https://"):
+        raise ValueError("El enlace debe empezar con https://")
+    with _db_lock, db() as con:
+        _tabla_fen(con)
+        con.execute("INSERT OR REPLACE INTO enfen_estado VALUES (?, ?, ?, ?, ?, ?)",
+                    (fecha, estado, magnitud, str(d.get("texto", ""))[:1000], url, usuario))
+    registrar(usuario, f"registró el comunicado ENFEN del {fecha}: {estado} {magnitud}".strip(), "")
+
+
+def fen_resumen():
+    """Franja superior de la pestaña FEN: ENFEN, ICEN (24 meses) y Niño 1+2 (26 semanas)."""
+    with _db_lock, db() as con:
+        _tabla_fen(con)
+        icen = con.execute("SELECT fecha, valor FROM enso WHERE indice = 'ICEN' ORDER BY fecha DESC LIMIT 24").fetchall()
+        n12 = con.execute("SELECT fecha, valor FROM enso WHERE indice = 'NINO12_SSTA' ORDER BY fecha DESC LIMIT 26").fetchall()
+        n34 = con.execute("SELECT fecha, valor FROM enso WHERE indice = 'NINO34_SSTA' ORDER BY fecha DESC LIMIT 1").fetchone()
+        enfen = con.execute("SELECT fecha, estado, magnitud, texto, url, registrado_por FROM enfen_estado "
+                            "ORDER BY fecha DESC LIMIT 1").fetchone()
+    icen = list(reversed(icen))
+    calidos = 0
+    for _, v in reversed(icen):
+        if icen_categoria(v).startswith("Cálida"):
+            calidos += 1
+        else:
+            break
+    return {"icen": {"serie": [{"mes": f[:7], "valor": v} for f, v in icen],
+                     "ultimo": {"mes": icen[-1][0][:7], "valor": icen[-1][1], "categoria": icen_categoria(icen[-1][1])}
+                     if icen else None, "meses_calidos_seguidos": calidos},
+            "nino12": {"serie": [{"semana": f, "anomalia": v} for f, v in reversed(n12)],
+                       "ultimo": {"semana": n12[0][0], "anomalia": n12[0][1]} if n12 else None},
+            "nino34": {"semana": n34[0], "anomalia": n34[1]} if n34 else None,
+            "enfen": dict(zip(("fecha", "estado", "magnitud", "texto", "url", "por"), enfen)) if enfen else None,
+            "estados_enfen": ESTADOS_ENFEN, "magnitudes": MAGNITUDES_FEN,
+            "rutas": SALUD.get("FEN", {}),
+            "capas_senamhi": CAPAS_SENAMHI}
+
+
+# capas WMS oficiales que el navegador pide directo a SENAMHI (no pasan por este servidor)
+WMS_SENAMHI = "https://idesep.senamhi.gob.pe/geoserver/wms"
+CAPAS_SENAMHI = {
+    "movimientos_en_masa": {"titulo": "Peligro de huaicos y deslizamientos por lluvias (SENAMHI)",
+                            "etiqueta": "Predicción",
+                            "horizontes": {f"{h} h": f"g_04_08:04_08_00{i}_03_000_522_0000_00_00"
+                                           for i, h in zip(range(7, 0, -1), (24, 48, 72, 96, 120, 144, 168))}},
+    "anomalia_decadal": {"titulo": "Anomalía de lluvia por década (SENAMHI)", "etiqueta": "Hecho",
+                         "horizontes": {"1.ª década": "g_04_02:04_02_005_03_002_512_0000_00_00",
+                                        "2.ª década": "g_04_02:04_02_006_03_002_512_0000_00_00"}},
+    "ninos_historicos": {"titulo": "Lluvia en Niños pasados (SENAMHI)", "etiqueta": "Referencia",
+                         "horizontes": {"1997-98 (EFM)": "g_02_02:02_02_002_03_001_512_1998_00_00",
+                                        "2017 (EFM)": "g_02_04:02_04_002_03_001_512_2017_00_00",
+                                        "2023 (EFM)": "g_02_05:02_05_002_03_001_512_2023_00_00"}},
+}
+
+
+def trabajador_fen():
+    """Proyección del FEN: índices al arrancar y cada 6 h (cambian semanal o mensualmente)."""
+    time.sleep(60)
+    while True:
+        try:
+            fen_proyeccion()
+        except Exception as e:
+            print(f"  FEN: {type(e).__name__}: {e}", flush=True)
+        time.sleep(CONFIG.get("fen", {}).get("proyeccion_cada_h", 6) * 3600)
+
+
 def planificador():
     intervalos = CONFIG.get("intervalos_minutos", {})
     proximo_registro = time.time() + 300
@@ -9521,7 +9792,7 @@ MAX_SUSCRIPTORES = 100
 VIDA_STREAM_SEG = 600  # cada conexión en vivo se renueva cada 10 min: las que dejó abiertas el proxy no se acumulan
 CABECERAS_SEGURIDAD = {
     "Content-Security-Policy": ("default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
-                                "img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; "
+                                "img-src 'self' data: https://idesep.senamhi.gob.pe; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; "
                                 "form-action 'self'; object-src 'none'"),
     "X-Content-Type-Options": "nosniff",
     "X-Frame-Options": "DENY",
@@ -9762,6 +10033,26 @@ class Handler(BaseHTTPRequestHandler):
                                "estado": ESTADO.get("referentes_x", {}), "fuentes": ESTADO.get("ciber_fuentes", {}),
                                "canales_telegram": _cfg_ciber().get("canales_telegram", []),
                                "infostealers": resumen_infostealers()})
+        if u.path.startswith("/static/"):
+            r = leer_static(u.path[len("/static/"):])
+            if not r:
+                return self._send({"error": "No encontrado"}, code=404)
+            datos, gz, tipo = r
+            usar_gz = gz is not None and "gzip" in (self.headers.get("Accept-Encoding") or "")
+            cuerpo = gz if usar_gz else datos
+            self.send_response(200)
+            self.send_header("Content-Type", tipo)
+            self.send_header("Content-Length", str(len(cuerpo)))
+            self.send_header("Cache-Control", "private, max-age=86400")
+            if usar_gz:
+                self.send_header("Content-Encoding", "gzip")
+            self.end_headers()
+            self.wfile.write(cuerpo)
+            return
+        if u.path == "/api/fen/resumen":
+            return self._send(fen_resumen())
+        if u.path == "/api/fen/ubicar":  # prueba del nomenclátor
+            return self._send({"lugares": ubicar(qs.get("texto", [""])[0][:500])})
         if u.path == "/api/mantenimiento":  # candidatos a retirar y lo ya retirado
             return self._send({"dias": DIAS_RETIRO, "candidatos": candidatos_retiro(), "ritmo": ritmo_proveedores(),
                                "retirados": [{"clave": k, **dict(zip(("tipo", "nombre"), _nombre_disponibilidad(k))), **v}
@@ -9989,6 +10280,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send({"ok": True})
             except Exception as e:
                 return self._send({"error": str(e)[:200]}, code=400)
+        if u.path == "/api/fen/enfen":  # administradores: el sitio del ENFEN no deja leerlo por programa
+            try:
+                registrar_enfen(self._json_cuerpo(5_000), self.yo["usuario"])
+                return self._send({"ok": True})
+            except (ValueError, TypeError) as e:
+                return self._send({"error": str(e)[:200]}, code=400)
         if u.path == "/api/mantenimiento/dar":  # administradores: botón «Dar mantenimiento»
             return self._send({"ok": True, **dar_mantenimiento(self.yo["usuario"])})
         if u.path == "/api/mantenimiento/restaurar":
@@ -10137,6 +10434,8 @@ def main():
     # el histórico no se reclasifica solo: lo pide un administrador desde ⚙ Configuración (reclasificar_historico_manual)
     threading.Thread(target=planificador, daemon=True).start()
     threading.Thread(target=trabajador_trends, daemon=True).start()
+    cargar_zonas()
+    threading.Thread(target=trabajador_fen, daemon=True).start()
     threading.Thread(target=trabajador_archivo, daemon=True).start()
     threading.Thread(target=trabajador_sync, daemon=True).start()
     threading.Thread(target=trabajador_notificaciones, daemon=True).start()

@@ -8,6 +8,8 @@ ARG DEPENDENCIAS=2026-11-20
 # Ruta gratuita de TikTok y YouTube (sin claves ni créditos)
 RUN echo "dependencias $DEPENDENCIAS" && pip install --no-cache-dir "yt-dlp[default,curl-cffi]" telethon
 COPY server.py index.html login.html config.json ejemplos.json ./
+# mapa del Perú (GeoJSON simplificados) y la librería del mapa, servidos por el propio monitor (sin CDN externos)
+COPY static ./static
 # Los datos viven en un disco persistente montado en /data; las claves se definen como variables secretas del servicio
 ENV HOST=0.0.0.0 \
     DATA_DIR=/data \
