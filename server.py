@@ -30,6 +30,7 @@ import http.cookiejar
 import hashlib
 import hmac
 import itertools
+import math
 import secrets
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutTimeout
 import html
@@ -8960,6 +8961,249 @@ def fen_zona(ubigeo):
             "ahora": dict(zip(cols, act)) if act else None, "umbral_region": _umbral_region(u)[0]}
 
 
+# ---------------- FEN · F3: predicción oficial (avisos y peligro de huaicos de SENAMHI) y caudales de ríos (GloFAS) ---
+NIVEL_AVISO = {"Nivel 1": 1, "Nivel 2": 2, "Nivel 3": 3, "Nivel 4": 4}
+COLOR_AVISO = {2: "Amarillo", 3: "Naranja", 4: "Rojo"}
+NIVEL_HUAICO = {"MODERADO": 2, "ALTO": 3, "MUY ALTO": 4}
+TXT_HUAICO = {2: "Moderado", 3: "Alto", 4: "Muy alto"}
+CAPAS_HUAICOS = {"24 h": "g_04_08:04_08_007_03_000_522_0000_00_00", "48 h": "g_04_08:04_08_006_03_000_522_0000_00_00",
+                 "72 h": "g_04_08:04_08_005_03_000_522_0000_00_00"}
+RIOS = []
+_PUNTOS_DIST = []
+
+
+def cargar_rios():
+    try:
+        with open(os.path.join(DIR_STATIC, "geo", "rios.json"), encoding="utf-8") as f:
+            RIOS[:] = json.load(f)
+    except (OSError, ValueError):
+        print("  FEN: falta static/geo/rios.json (scripts/fen_rios.py)", flush=True)
+
+
+def _tabla_prediccion(con):
+    con.execute("CREATE TABLE IF NOT EXISTS avisos_oficiales (id TEXT PRIMARY KEY, fuente TEXT, tipo TEXT, color INTEGER, "
+                "inicio TEXT, fin TEXT, ubigeos TEXT, texto TEXT, url TEXT, visto TEXT, aviso TEXT)")
+    con.execute("CREATE TABLE IF NOT EXISTS peligro_zona (ubigeo TEXT, fuente TEXT, horizonte TEXT, nivel INTEGER, "
+                "pct REAL, actualizado TEXT, PRIMARY KEY (ubigeo, fuente, horizonte))")
+    con.execute("CREATE TABLE IF NOT EXISTS rios_estado (nombre TEXT PRIMARY KEY, actualizado TEXT, hoy REAL, max7 REAL, "
+                "dia_max TEXT, nivel INTEGER, serie TEXT)")
+
+
+def _pip(x, y, r):
+    dentro = False
+    j = len(r) - 1
+    for i in range(len(r)):
+        xi, yi = r[i][0], r[i][1]
+        xj, yj = r[j][0], r[j][1]
+        if (yi > y) != (yj > y) and x < (xj - xi) * (y - yi) / ((yj - yi) or 1e-12) + xi:
+            dentro = not dentro
+        j = i
+    return dentro
+
+
+def _ligero(r, maximo=1500):
+    """Anillos enormes se aligeran tomando uno de cada k vértices (error de ~1 km, suficiente por distrito)."""
+    if len(r) <= maximo:
+        return r
+    k = len(r) // maximo + 1
+    return r[::k] + [r[0]]
+
+
+def _niveles_por_distrito(features, nivel_de):
+    """{ubigeo de distrito: nivel máximo} cruzando los centroides de los distritos con los polígonos (índice por celdas
+    de 0,25°: cada punto se prueba solo contra los polígonos cuya caja lo contiene)."""
+    if not _PUNTOS_DIST:
+        _PUNTOS_DIST.extend((z["ubigeo"], z["lon"], z["lat"]) for z in ZONAS.values() if z["nivel"] == "dist")
+    celdas, polis = {}, []
+    for f in features:
+        n = nivel_de(f.get("properties") or {})
+        g = f.get("geometry") or {}
+        if not n or g.get("type") not in ("Polygon", "MultiPolygon"):
+            continue
+        for poli in (g["coordinates"] if g["type"] == "MultiPolygon" else [g["coordinates"]]):
+            anillos = [_ligero(r) for r in poli]
+            xs, ys = [p[0] for p in anillos[0]], [p[1] for p in anillos[0]]
+            caja = (min(xs), min(ys), max(xs), max(ys))
+            k = len(polis)
+            polis.append((n, anillos, caja))
+            for cx in range(int(math.floor(caja[0] * 4)), int(math.floor(caja[2] * 4)) + 1):
+                for cy in range(int(math.floor(caja[1] * 4)), int(math.floor(caja[3] * 4)) + 1):
+                    celdas.setdefault((cx, cy), []).append(k)
+    out = {}
+    for ub, x, y in _PUNTOS_DIST:
+        mejor = 0
+        for k in celdas.get((int(math.floor(x * 4)), int(math.floor(y * 4))), ()):
+            n, anillos, (x0, y0, x1, y1) = polis[k]
+            if n > mejor and x0 <= x <= x1 and y0 <= y <= y1 and _pip(x, y, anillos[0]) \
+                    and not any(_pip(x, y, h) for h in anillos[1:]):
+                mejor = n
+        if mejor:
+            out[ub] = mejor
+    return out
+
+
+def _por_provincia(por_dist):
+    """{provincia: [nivel máximo, % de sus distritos con ese nivel o más]}."""
+    tot, out = {}, {}
+    for ub, _, _ in _PUNTOS_DIST:
+        tot[ub[:4]] = tot.get(ub[:4], 0) + 1
+    for ub, n in por_dist.items():
+        p = ub[:4]
+        out.setdefault(p, []).append(n)
+    return {p: [max(ns), round(100 * sum(1 for n in ns if n == max(ns)) / tot.get(p, 1))] for p, ns in out.items()}
+
+
+def fen_avisos():
+    """Avisos de SENAMHI de lluvia vigentes y emitidos: provincias alcanzadas por jornada y nivel (WFS por aviso)."""
+    html_ = http_get("https://www.senamhi.gob.pe/?p=aviso-meteorologico", timeout=60).decode("utf-8", "ignore")
+    m = re.search(r"var AVMET_FILAS\s*=\s*(\[.*?\]);\s*\n", html_, re.S)
+    if not m:
+        raise RuntimeError("no se encontró la lista de avisos en la página de SENAMHI")
+    filas = [f for f in json.loads(m.group(1)) if f[0] in ("v", "e")
+             and re.search(r"PRECIPITAC|LLUVIA|LLOVIZNA|NEVADA|GRANIZ", str(f[3]), re.I)]
+    with _db_lock, db() as con:
+        _tabla_prediccion(con)
+        hechos = {r[0] for r in con.execute("SELECT id FROM avisos_oficiales")}
+    nuevos = 0
+    for f in filas:
+        _, idw, anio, titulo, nro, _emision, inicio, fin, dur, _nivel = f[:10]
+        url = f"https://www.senamhi.gob.pe/?p=aviso-meteorologico-vigente&a={anio}&b={idw}&c=00&d=SENA"
+        for j in range(1, max(1, math.ceil((dur or 24) / 24)) + 1):
+            clave = f"{nro}_{j}_{anio}"
+            if clave in hechos:
+                continue
+            url_wfs = ("https://idesep.senamhi.gob.pe/geoserver/g_aviso/ows?service=WFS&version=1.0.0&request=GetFeature"
+                       "&typeName=g_aviso:view_aviso&outputFormat=application/json&propertyName=nivel,fech_ini,fech_fin,geom"
+                       f"&viewparams=qry:{clave}&cql_filter=cod_even%3C%3E13")
+            try:
+                feats = json.loads(http_get(url_wfs, timeout=150)).get("features") or []
+            except Exception as e:
+                print(f"  FEN aviso {clave}: {type(e).__name__}", flush=True)
+                continue
+            if not feats:
+                continue
+            provs = _por_provincia(_niveles_por_distrito(feats, lambda p: NIVEL_AVISO.get(p.get("nivel"), 0)
+                                                         if NIVEL_AVISO.get(p.get("nivel"), 0) >= 2 else 0))
+            ini = min(p["properties"].get("fech_ini") or "" for p in feats) or inicio
+            fn = max(p["properties"].get("fech_fin") or "" for p in feats) or fin
+            color = max((v[0] for v in provs.values()), default=0)
+            del feats
+            with _db_lock, db() as con:
+                con.execute("INSERT OR REPLACE INTO avisos_oficiales VALUES (?, 'SENAMHI', ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                            (clave, titulo, color, ini, fn, json.dumps(provs), f"Aviso N.° {nro}: {titulo} (día {j})",
+                             url, iso(ahora()), str(nro)))
+            nuevos += 1
+            time.sleep(3)
+    with _db_lock, db() as con:
+        con.execute("DELETE FROM avisos_oficiales WHERE fin < ?", (iso(ahora() - timedelta(days=30)),))
+    gc.collect()
+    return f"{len(filas)} avisos de lluvia vigentes o emitidos; {nuevos} mapas nuevos"
+
+
+def fen_huaicos():
+    """Peligro de movimientos en masa por lluvias (SENAMHI) a 24, 48 y 72 h, por provincia."""
+    filas = []
+    for hz, capa in CAPAS_HUAICOS.items():
+        url = ("https://idesep.senamhi.gob.pe/geoserver/wfs?service=WFS&version=1.0.0&request=GetFeature"
+               f"&typeName={capa}&outputFormat=application/json&propertyName=peligro,geom"
+               "&cql_filter=" + urllib.parse.quote("peligro<>'NORMAL'"))
+        feats = json.loads(http_get(url, timeout=150)).get("features") or []
+        provs = _por_provincia(_niveles_por_distrito(feats, lambda p: NIVEL_HUAICO.get(str(p.get("peligro", "")).upper(), 0)))
+        del feats
+        filas += [(p, "huaicos", hz, v[0], v[1], iso(ahora())) for p, v in provs.items()]
+        time.sleep(3)
+    with _db_lock, db() as con:
+        _tabla_prediccion(con)
+        con.execute("DELETE FROM peligro_zona WHERE fuente = 'huaicos'")
+        con.executemany("INSERT INTO peligro_zona VALUES (?, ?, ?, ?, ?, ?)", filas)
+    gc.collect()
+    altos = sum(1 for f in filas if f[2] == "24 h" and f[3] >= 3)
+    return f"{len({f[0] for f in filas})} provincias con peligro; {altos} en alto a 24 h"
+
+
+def nivel_rio(r, q):
+    if q is None:
+        return 0
+    return 3 if q >= r["p99"] else 2 if q >= r["p95"] else 1 if q >= r["p90"] else 0
+
+
+def fen_rios():
+    """Caudal pronosticado (GloFAS, 7 días) de los ríos vigilados frente a sus percentiles 2019-2023."""
+    if not RIOS:
+        raise RutaInactiva("Falta static/geo/rios.json (scripts/fen_rios.py)")
+    url = ("https://flood-api.open-meteo.com/v1/flood?latitude=" + ",".join(str(r["lat"]) for r in RIOS)
+           + "&longitude=" + ",".join(str(r["lon"]) for r in RIOS) + "&daily=river_discharge&past_days=1&forecast_days=7")
+    d = json.loads(http_get(url, timeout=90))
+    filas = []
+    for r, x in zip(RIOS, d if isinstance(d, list) else [d]):
+        t, q = x["daily"]["time"], x["daily"]["river_discharge"]
+        fut = [(v, f) for v, f in zip(q[1:], t[1:]) if v is not None]
+        mx, dia = max(fut) if fut else (None, None)
+        filas.append((r["nombre"], iso(ahora()), q[1], mx, dia, nivel_rio(r, mx),
+                      json.dumps([{"fecha": f, "q": v} for f, v in zip(t, q)])))
+    with _db_lock, db() as con:
+        _tabla_prediccion(con)
+        con.executemany("INSERT OR REPLACE INTO rios_estado VALUES (?, ?, ?, ?, ?, ?, ?)", filas)
+    return f"{len(filas)} ríos; {sum(1 for f in filas if f[5] >= 2)} sobre su P95 en los próximos 7 días"
+
+
+def fen_prediccion():
+    """Avisos vigentes y próximos, peligro de huaicos por provincia y estado de los ríos."""
+    ahora_ = iso(ahora())
+    with _db_lock, db() as con:
+        _tabla_prediccion(con)
+        avisos = con.execute("SELECT id, tipo, color, inicio, fin, ubigeos, texto, url, aviso FROM avisos_oficiales "
+                             "WHERE fin >= ? ORDER BY inicio", (ahora_,)).fetchall()
+        huaicos = con.execute("SELECT ubigeo, horizonte, nivel, pct FROM peligro_zona WHERE fuente = 'huaicos'").fetchall()
+        rios = {r[0]: r for r in con.execute("SELECT * FROM rios_estado")}
+    por_prov = {}
+    lista = {}
+    for idw, tipo, color, ini, fin, ubs, texto, url, nro in avisos:
+        dia = ini[:10]
+        for p, (n, pct) in json.loads(ubs or "{}").items():
+            pp = por_prov.setdefault(p, {"avisos": {}, "huaicos": {}})
+            if n > pp["avisos"].get(dia, {}).get("nivel", 0):
+                pp["avisos"][dia] = {"nivel": n, "color": COLOR_AVISO.get(n), "aviso": nro, "titulo": tipo, "pct": pct}
+        a = lista.setdefault(nro, {"aviso": nro, "titulo": tipo, "url": url, "nivel": 0, "inicio": ini, "fin": fin,
+                                    "provincias": set(), "dias": []})
+        a["nivel"] = max(a["nivel"], color or 0)
+        a["inicio"], a["fin"] = min(a["inicio"], ini), max(a["fin"], fin)
+        a["provincias"] |= set(json.loads(ubs or "{}"))
+        a["dias"].append(dia)
+    for p, hz, n, pct in huaicos:
+        por_prov.setdefault(p, {"avisos": {}, "huaicos": {}})["huaicos"][hz] = {"nivel": n, "texto": TXT_HUAICO.get(n), "pct": pct}
+    rlist = []
+    for r in RIOS:
+        e = rios.get(r["nombre"])
+        rlist.append({**r, "hoy": e[2] if e else None, "max7": e[3] if e else None, "dia_max": e[4] if e else None,
+                      "nivel": e[5] if e else None, "serie": json.loads(e[6]) if e else [],
+                      "actualizado": e[1] if e else None})
+    return {"por_provincia": por_prov, "rios": rlist, "colores_aviso": COLOR_AVISO, "niveles_huaico": TXT_HUAICO,
+            "avisos": sorted(({**a, "provincias": len(a["provincias"]), "dias": sorted(set(a["dias"]))}
+                              for a in lista.values()), key=lambda a: (-a["nivel"], a["inicio"])),
+            "rutas": {k: v for k, v in SALUD.get("FEN", {}).items()}}
+
+
+def trabajador_prediccion():
+    """Avisos cada 30 min (solo baja los mapas nuevos), peligro de huaicos cada 3 h y ríos cada 6 h."""
+    time.sleep(120)
+    prox = {"avisos": 0, "huaicos": 0, "rios": 0}
+    tareas = {"avisos": (fen_avisos, "Avisos de lluvia (SENAMHI)", 30), "huaicos": (fen_huaicos, "Peligro de huaicos (SENAMHI)", 180),
+              "rios": (fen_rios, "Caudal de ríos (GloFAS)", 360)}
+    while True:
+        for k, (fn, ruta, cada) in tareas.items():
+            if time.time() < prox[k]:
+                continue
+            prox[k] = time.time() + cada * 60
+            try:
+                ruta_ok("FEN", ruta, fn())
+            except RutaInactiva as e:
+                ruta_inactiva("FEN", ruta, str(e))
+            except Exception as e:
+                ruta_fallo("FEN", ruta, e)
+        time.sleep(60)
+
+
 def trabajador_lluvia():
     time.sleep(90)
     while True:
@@ -10211,6 +10455,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         if u.path == "/api/fen/resumen":
             return self._send(fen_resumen())
+        if u.path == "/api/fen/prediccion":
+            return self._send(fen_prediccion())
         if u.path == "/api/fen/lluvia":
             return self._send(fen_lluvia_actual())
         if u.path == "/api/fen/lluvia/dia":
@@ -10608,6 +10854,8 @@ def main():
     threading.Thread(target=trabajador_trends, daemon=True).start()
     cargar_zonas()
     cargar_clima()
+    cargar_rios()
+    threading.Thread(target=trabajador_prediccion, daemon=True).start()
     threading.Thread(target=trabajador_fen, daemon=True).start()
     threading.Thread(target=trabajador_lluvia, daemon=True).start()
     threading.Thread(target=trabajador_archivo, daemon=True).start()

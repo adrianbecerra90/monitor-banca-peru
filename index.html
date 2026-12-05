@@ -250,11 +250,14 @@ body.lector .solo-admin,body.lector #fuentes button,body.lector .hist-card{displ
     <div class="card">
       <h2>Mapa del Perú · lluvias y peligros</h2>
       <div class="fen-ctl">
-        <label>Lluvia <select id="fen-lluvia"><option value="">Ninguna</option>
-          <option value="clase">Lluvia irregular ahora (clase)</option><option value="pct72">72 h · % de lo normal</option>
-          <option value="h24">Últimas 24 h (mm)</option><option value="h72">Últimas 72 h (mm)</option><option value="d7">Últimos 7 días (mm)</option>
-          <option value="pron24">Próximas 24 h (mm)</option><option value="pron72">Próximas 72 h (mm)</option>
-          <option value="dia">Histórico por día</option></select></label>
+        <label>Ver <select id="fen-lluvia"><option value="">Solo límites</option>
+          <optgroup label="Hecho · lluvia observada (modelo)"><option value="clase">Lluvia irregular ahora (clase)</option><option value="pct72">72 h · % de lo normal</option>
+          <option value="h24">Últimas 24 h (mm)</option><option value="h72">Últimas 72 h (mm)</option><option value="d7">Últimos 7 días (mm)</option></optgroup>
+          <optgroup label="Predicción"><option value="aviso0">Avisos SENAMHI · hoy</option><option value="aviso1">Avisos SENAMHI · mañana</option><option value="aviso2">Avisos SENAMHI · pasado mañana</option>
+          <option value="hua:24 h">Peligro de huaicos · 24 h</option><option value="hua:48 h">Peligro de huaicos · 48 h</option><option value="hua:72 h">Peligro de huaicos · 72 h</option>
+          <option value="pron24">Lluvia próximas 24 h (mm)</option><option value="pron72">Lluvia próximas 72 h (mm)</option></optgroup>
+          <optgroup label="Histórico"><option value="dia">Lluvia por día</option></optgroup></select></label>
+        <label><input type="checkbox" id="fen-rios" checked> Ríos (caudal)</label>
         <label>Capa oficial <select id="fen-capa"><option value="">Ninguna</option></select></label>
         <label>Horizonte <select id="fen-hor"></select></label>
         <label>Opacidad <input type="range" id="fen-op" min="20" max="100" value="70" aria-label="Opacidad de la capa"></label>
@@ -263,6 +266,7 @@ body.lector .solo-admin,body.lector #fuentes button,body.lector .hist-card{displ
       <div class="fen-ctl" id="fen-dia-ctl" hidden><label style="flex:1;min-width:220px">Día <input type="range" id="fen-dia" min="0" max="0" value="0" style="width:100%" aria-label="Día del histórico"></label><b id="fen-dia-txt"></b></div>
       <div id="fen-mapa" role="region" aria-label="Mapa del Perú"></div>
       <div id="fen-ley-lluvia" class="sub" style="margin-top:6px"></div>
+      <div id="fen-avisos" style="margin-top:12px"></div>
       <div class="fen-ctl" style="margin-top:10px"><label style="flex:1;min-width:220px">Ubicar un texto <input id="fen-txt" style="width:100%" placeholder="Ej.: huaico en Chosica, se inundó la agencia de Sullana"></label><button id="fen-ubicar">Ubicar</button></div>
       <div class="sub" id="fen-ubic"></div>
       <div class="fen-leyenda" id="fen-leyenda"></div>
@@ -493,7 +497,7 @@ async function iniciarMapaFen(){if(FMAP){setTimeout(()=>FMAP.invalidateSize(),0)
     onEachFeature:(ft,ly)=>ly.on('click',()=>abrirZonaFen(ft,ly))}).addTo(FMAP);
   $('#fen-lluvia').onchange=()=>{if($('#fen-lluvia').value==='dia')cargarDia();else pintarLluvia()};
   $('#fen-dia').oninput=()=>{clearTimeout(FDIA_T);FDIA_T=setTimeout(cargarDia,250)};
-  cargarLluvia();
+  cargarLluvia();cargarPred();$('#fen-rios').onchange=pintarRios;
   const sel=$('#fen-capa');sel.innerHTML='<option value="">Ninguna</option>'+Object.entries(FEN.capas_senamhi).map(([k,c])=>`<option value="${esc(k)}">${esc(c.titulo)}</option>`).join('');
   sel.onchange=capaFen;$('#fen-hor').onchange=capaFen;$('#fen-op').oninput=()=>FWMS&&FWMS.setOpacity($('#fen-op').value/100);
   $('#fen-ubicar').onclick=async()=>{const t=$('#fen-txt').value.trim();if(!t)return;
@@ -503,6 +507,38 @@ async function iniciarMapaFen(){if(FMAP){setTimeout(()=>FMAP.invalidateSize(),0)
     const ubs=new Set(L_.map(z=>z.ubigeo.slice(0,4)));const feats=prov.features.filter(f=>ubs.has(f.properties.u)||L_.some(z=>z.nivel==='depa'&&f.properties.u.startsWith(z.ubigeo)));
     if(feats.length){FMARCA=L.geoJSON({type:'FeatureCollection',features:feats},{style:{color:getComputedStyle(document.documentElement).getPropertyValue('--acc').trim()||'#2a78d6',weight:2.5,fillOpacity:.15},interactive:false}).addTo(FMAP);FMAP.fitBounds(FMARCA.getBounds(),{maxZoom:9,padding:[20,20]})}};
   $('#fen-txt').onkeydown=e=>{if(e.key==='Enter')$('#fen-ubicar').click()}}
+// --- F3: predicción oficial (avisos y peligro de huaicos de SENAMHI) y ríos (GloFAS)
+let FPRED=null,FRIOS=null;
+const COL_AVISO={2:'#f2d600',3:'#ff9900',4:'#e60000'},TXT_AVISO={2:'Amarillo',3:'Naranja',4:'Rojo'};
+const COL_HUA={2:'#fdae61',3:'#d7191c',4:'#7f0000'},TXT_HUA={2:'Moderado',3:'Alto',4:'Muy alto'};
+const COL_RIO={0:'#9aa5b1',1:'#fee08b',2:'#fdae61',3:'#d7191c'},TXT_RIO={0:'normal',1:'sobre su P90',2:'sobre su P95',3:'sobre su P99: desborde probable'};
+function diaIso(k){const d=new Date(Date.now()-5*36e5);d.setUTCDate(d.getUTCDate()+k);return d.toISOString().slice(0,10)}
+function valorPred(ub,modo){const pp=FPRED&&FPRED.por_provincia[ub];if(!pp)return null;
+  if(modo.startsWith('aviso')){const a=pp.avisos[diaIso(+modo.slice(5))];return a?{c:COL_AVISO[a.nivel],t:`Aviso ${a.aviso} · ${TXT_AVISO[a.nivel]} (${a.pct} % de sus distritos)`}:null}
+  const h=pp.huaicos[modo.slice(4)];return h?{c:COL_HUA[h.nivel],t:`Huaicos: ${TXT_HUA[h.nivel]} (${h.pct} % de sus distritos)`}:null}
+function leyendaPred(modo){const sw=(c,t)=>`<span class="sw" style="background:${c}"></span>${esc(t)}`;
+  const h=modo.startsWith('aviso')?`Avisos de lluvia de SENAMHI para el ${new Date(diaIso(+modo.slice(5))+'T12:00:00').toLocaleDateString('es-PE',{weekday:'long',day:'numeric',month:'short'})}:`+[2,3,4].map(n=>sw(COL_AVISO[n],TXT_AVISO[n])).join('')
+    :`Peligro de huaicos y deslizamientos por lluvias (${esc(modo.slice(4))}):`+[2,3,4].map(n=>sw(COL_HUA[n],TXT_HUA[n])).join('');
+  return `<span class="fen-tag" style="margin:0 6px 0 0">Predicción</span>${h} · nivel máximo en la provincia. Fuente: SENAMHI.`}
+function pintarRios(){if(!FMAP)return;if(FRIOS){FMAP.removeLayer(FRIOS);FRIOS=null}if(!$('#fen-rios').checked||!FPRED)return;
+  FRIOS=L.layerGroup(FPRED.rios.filter(r=>r.max7!=null).map(r=>L.circleMarker([r.lat,r.lon],{radius:r.nivel>=2?9:6,color:'#fff',weight:2,fillColor:COL_RIO[r.nivel||0],fillOpacity:1})
+    .bindTooltip(`Río ${r.nombre}: ${TXT_RIO[r.nivel||0]}`).bindPopup(()=>{const mx=Math.max(r.p99*1.1,...r.serie.map(x=>x.q||0)),W=230,H=60,bw=W/Math.max(1,r.serie.length);
+      const y=v=>H-v/mx*(H-4),barras=r.serie.map((x,i)=>`<rect x="${(i*bw).toFixed(1)}" y="${y(x.q||0).toFixed(1)}" width="${Math.max(1,bw-2).toFixed(1)}" height="${(H-y(x.q||0)).toFixed(1)}" fill="${COL_RIO[x.q>=r.p99?3:x.q>=r.p95?2:x.q>=r.p90?1:0]}"><title>${x.fecha}: ${Math.round(x.q)} m³/s</title></rect>`).join('');
+      return `<div class="fen-pop"><b style="font-size:14px">Río ${esc(r.nombre)}</b> <span class="sub">${esc(r.provincia_nombre||'')}</span><div style="margin-top:4px"><span class="fen-tag" style="margin:0">Predicción · GloFAS</span></div>
+        <table><tr><td>Caudal hoy</td><td>${Math.round(r.hoy)} m³/s</td></tr><tr><td>Máximo en 7 días</td><td>${Math.round(r.max7)} m³/s · ${esc(r.dia_max||'')}</td></tr><tr><td>Umbrales P95 / P99</td><td>${Math.round(r.p95)} / ${Math.round(r.p99)} m³/s</td></tr></table>
+        <svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}" role="img" aria-label="Caudal pronosticado">${barras}<line x1="0" x2="${W}" y1="${y(r.p99).toFixed(1)}" y2="${y(r.p99).toFixed(1)}" stroke="#d7191c" stroke-dasharray="3 2"/><line x1="0" x2="${W}" y1="${y(r.p95).toFixed(1)}" y2="${y(r.p95).toFixed(1)}" stroke="#fdae61" stroke-dasharray="3 2"/></svg>
+        <div class="sub">Pronóstico diario de caudal (modelo hidrológico) · líneas: P95 y P99 de 2019–2023</div></div>`},{maxWidth:280}))).addTo(FMAP)}
+function pintarAvisos(){const el=$('#fen-avisos');if(!el||!FPRED)return;const av=FPRED.avisos||[];
+  if(!av.length){el.innerHTML='<div class="sub">Sin avisos de lluvia de SENAMHI vigentes o próximos.</div>';return}
+  const f=d=>new Date(d).toLocaleDateString('es-PE',{timeZone:'America/Lima',day:'numeric',month:'short'});
+  el.innerHTML=`<h2 style="margin:0 0 4px">Avisos de lluvia de SENAMHI · vigentes y próximos<span class="fen-tag">Predicción</span></h2>
+    <table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr><th style="text-align:left">Aviso</th><th style="text-align:left">Nivel</th><th style="text-align:left">Del · al</th><th style="text-align:right">Provincias</th></tr></thead><tbody>
+    ${av.map(a=>`<tr style="border-top:1px solid var(--line)"><td>${segura(a.url)?`<a href="${esc(a.url)}" target="_blank" rel="noopener">N.° ${esc(a.aviso)}</a>`:'N.° '+esc(a.aviso)} · ${esc(a.titulo)}</td><td style="white-space:nowrap"><span class="sw" style="display:inline-block;width:12px;height:10px;border-radius:2px;background:${COL_AVISO[a.nivel]||'#ccc'};border:1px solid var(--line);vertical-align:middle"></span> ${esc(TXT_AVISO[a.nivel]||'—')}</td><td style="white-space:nowrap">${f(a.inicio)} · ${f(a.fin)}</td><td style="text-align:right">${a.provincias}</td></tr>`).join('')}</tbody></table>`}
+async function cargarPred(){try{FPRED=await fetch('/api/fen/prediccion').then(r=>r.json())}catch(e){return}pintarRios();pintarAvisos();pintarLluvia()}
+function predZonaHTML(ub){const pp=FPRED&&FPRED.por_provincia[ub];if(!pp)return '<div class="sub">Sin avisos ni peligro de huaicos para esta provincia.</div>';
+  const dias=Object.entries(pp.avisos).sort(),hz=Object.entries(pp.huaicos);
+  return `<table>${dias.map(([d,a])=>`<tr><td>Aviso ${esc(a.aviso)} · ${new Date(d+'T12:00:00').toLocaleDateString('es-PE',{weekday:'short',day:'numeric'})}</td><td><b style="color:${COL_AVISO[a.nivel]}">■</b> ${TXT_AVISO[a.nivel]}</td></tr>`).join('')}
+    ${hz.map(([h,x])=>`<tr><td>Huaicos ${esc(h)}</td><td><b style="color:${COL_HUA[x.nivel]}">■</b> ${TXT_HUA[x.nivel]}</td></tr>`).join('')}</table>`}
 // --- F2: lluvia observada (modelo) y su anomalía por provincia
 let FLLUV=null,FDIA=null,FDIA_T=null;
 const AZUL=['#deebf7','#c6dbef','#9ecae1','#6baed6','#4292c6','#2171b5','#084594'],CORTES_MM=[1,5,10,20,40,80,150];
@@ -510,10 +546,11 @@ const COL_CLASE={Moderada:'#9ecae1',Fuerte:'#4292c6',Extrema:'#08306b'};
 const DIV=[['#a6611a',0,50],['#dfc27d',50,80],[null,80,125],['#80cdc1',125,200],['#35978f',200,300],['#01665e',300,1e9]];
 function colMm(v){if(v==null||v<CORTES_MM[0])return null;let i=0;while(i<CORTES_MM.length-1&&v>=CORTES_MM[i+1])i++;return AZUL[i]}
 function colPct(v){if(v==null)return null;const d=DIV.find(([,a,b])=>v>=a&&v<b);return d?d[0]:null}
-function valorLluvia(ub,modo){if(modo==='dia'){const d=FDIA&&FDIA.provincias[ub];return d?(d.clase!=='Normal'?{c:COL_CLASE[d.clase],t:d.mm+' mm · '+d.clase}:{c:colMm(d.mm),t:d.mm+' mm'}):null}
+function valorLluvia(ub,modo){if(modo.startsWith('aviso')||modo.startsWith('hua:'))return valorPred(ub,modo);if(modo==='dia'){const d=FDIA&&FDIA.provincias[ub];return d?(d.clase!=='Normal'?{c:COL_CLASE[d.clase],t:d.mm+' mm · '+d.clase}:{c:colMm(d.mm),t:d.mm+' mm'}):null}
   const p=FLLUV&&FLLUV.provincias[ub];if(!p)return null;
   if(modo==='clase')return {c:COL_CLASE[p.clase]||null,t:p.clase};if(modo==='pct72')return {c:colPct(p.pct72),t:p.pct72==null?'mes normalmente seco: sin %':p.pct72+' %'};return {c:colMm(p[modo]),t:(p[modo]??'—')+' mm'}}
 function leyendaLluvia(modo){const el=$('#fen-ley-lluvia');if(!modo){el.innerHTML='';return}
+  if(modo.startsWith('aviso')||modo.startsWith('hua:')){el.innerHTML=leyendaPred(modo);return}
   const sw=(c,t)=>`<span class="sw" style="background:${c}"></span>${esc(t)}`;
   let h=modo==='clase'?'Lluvia irregular:'+Object.entries(COL_CLASE).map(([k,c])=>sw(c,k)).join('')+' · sin color: normal'
     :modo==='pct72'?'Lluvia de 72 h frente a lo normal:'+DIV.filter(d=>d[0]).map(([c,a,b])=>sw(c,b>1e8?'más de '+a+' %':a+'–'+b+' %')).join('')+' · sin color: 80–125 % o meses normalmente secos'
@@ -544,7 +581,8 @@ async function abrirZonaFen(ft,ly){ly.bindPopup('<span class="sub">Cargando…</
     <table><tr><td>Últimas 24 h</td><td>${a.h24??'—'} mm</td></tr><tr><td>Últimas 72 h</td><td>${a.h72??'—'} mm${a.pct72!=null?' ('+a.pct72+' % de lo normal)':a.h72?' (mes en que normalmente casi no llueve)':''}</td></tr><tr><td>Últimos 7 días</td><td>${a.d7??'—'} mm</td></tr></table>
     ${a.motivo?`<div class="sub">${esc(a.motivo)}</div>`:''}
     <div style="margin-top:6px"><span class="fen-tag" style="margin:0">Predicción</span></div>
-    <table><tr><td>Próximas 24 h</td><td>${a.pron24??'—'} mm${a.prob24!=null?' · prob. '+a.prob24+' %':''}</td></tr><tr><td>Próximas 72 h</td><td>${a.pron72??'—'} mm</td></tr></table>
+    <table><tr><td>Lluvia próximas 24 h</td><td>${a.pron24??'—'} mm${a.prob24!=null?' · prob. '+a.prob24+' %':''}</td></tr><tr><td>Lluvia próximas 72 h</td><td>${a.pron72??'—'} mm</td></tr></table>
+    ${predZonaHTML(ft.properties.u)}
     ${graficaZona(z)}</div>`);ly.closePopup();ly.openPopup()}  // reabrir: centra el mapa con el tamaño final
 async function abrirFen(recargar){if(!FEN||recargar){try{FEN=await fetch('/api/fen/resumen').then(r=>r.json())}catch(e){return}}
   pintarFranjaFen();iniciarMapaFen()}
