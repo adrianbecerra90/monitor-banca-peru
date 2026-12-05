@@ -9251,6 +9251,11 @@ PELIGROS_RE = {
 NO_PELIGRO_RE = re.compile(r"lluvia de (goles|criticas|balas|ideas|likes|memes|dinero|millones|estrellas|regalos|premios)|"
                            r"llueven? (criticas|goles|ofertas|memes)|tormenta de ideas|inundad[oa] de (amor|mensajes|"
                            r"felicidad)|alud de (criticas|mensajes)")
+# textos que recuerdan un evento pasado («a casi tres años del huaico…», «aniversario», «en 2017»): no son hechos de hoy
+RETROSPECTIVO_RE = re.compile(r"\b(a (casi |mas de |poco mas de )?(un|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|\d+) "
+                              r"anos?|hace (casi |mas de )?(un|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|\d+) anos?|"
+                              r"aniversario|se cumplen|se cumple (un|1) ano|recordamos|recuerdan|recordando|"
+                              r"(en|del|de) (19[89]\d|20[01]\d|202[0-5])\b|nino costero (de )?(2017|2023)|ciclon yaku)")
 AFECTA_RE = re.compile(r"agencia|oficina|cajero|agente|sucursal|caja municipal|cooperativa|sin sistema|sin senal|"
                        r"sin luz|sin internet|no hay atencion|cerrad[oa]|yape|plin")
 CERTEZAS_FEN = ["Rumor", "Reportado", "Corroborado", "Confirmado"]
@@ -9261,7 +9266,7 @@ DEPARTAMENTOS_N = {}
 def peligro_de(texto):
     """(peligro, texto normalizado) si el texto trata de lluvias, huaicos, inundaciones o deslizamientos; si no, None."""
     t = normalizar(texto or "")
-    if NO_PELIGRO_RE.search(t):
+    if NO_PELIGRO_RE.search(t) or RETROSPECTIVO_RE.search(t):
         return None, t
     for p, rx in PELIGROS_RE.items():
         if rx.search(t):
@@ -9500,6 +9505,8 @@ def fen_hechos(horas=72):
     hechos = []
     for f in filas:
         h = dict(zip(cols, f))
+        if h["fuente"] != "INDECI" and RETROSPECTIVO_RE.search(normalizar(h["texto"] or "")):
+            continue  # guardado antes del filtro de textos que recuerdan eventos pasados
         z = ZONAS.get(h["ubigeo"]) or {}
         h.update(lugar=z.get("nombre"), departamento=z.get("departamento"), lat=z.get("lat"), lon=z.get("lon"))
         hechos.append(h)
