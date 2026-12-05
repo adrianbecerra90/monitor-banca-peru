@@ -519,12 +519,13 @@ async function iniciarMapaFen(){if(FMAP){setTimeout(()=>FMAP.invalidateSize(),0)
   $('#fen-txt').onkeydown=e=>{if(e.key==='Enter')$('#fen-ubicar').click()}}
 // --- Índice de riesgo operativo FEN (metodología propia)
 let FRIESGO=null;
-const COL_RIESGO={Bajo:'#fee6ce',Medio:'#fdae6b',Alto:'#e6550d','Muy alto':'#7f2704'};
+const COL_RIESGO={Bajo:'#66bd63',Medio:'#fee08b',Alto:'#fc8d59','Muy alto':'#d73027'};  // semáforo de riesgo
 async function cargarRiesgo(){try{FRIESGO=await fetch('/api/fen/riesgo').then(r=>r.json())}catch(e){return}pintarLluvia()}
 function valorRiesgo(ub){const r=FRIESGO&&FRIESGO.provincias[ub];if(!r||r.riesgo<=0)return null;return {c:COL_RIESGO[r.clase],t:`Riesgo ${r.riesgo} · ${r.clase}`}}
 function riesgoZonaHTML(ub){const r=FRIESGO&&FRIESGO.provincias[ub];if(!r)return '';
-  return `<div style="margin-top:6px;padding:6px;border-radius:6px;background:var(--chip)"><b>Riesgo operativo FEN: ${r.riesgo}</b> · <b style="color:${COL_RIESGO[r.clase]==='#fee6ce'?'var(--ink2)':COL_RIESGO[r.clase]}">${esc(r.clase)}</b>
+  return `<div style="margin-top:6px;padding:6px;border-radius:6px;background:var(--chip)"><b>Riesgo operativo FEN: ${r.riesgo}</b> · <span class="sw" style="display:inline-block;width:11px;height:11px;border-radius:2px;background:${COL_RIESGO[r.clase]};vertical-align:middle;margin-right:3px"></span><b>${esc(r.clase)}</b>
     <div class="sub">Amenaza ${r.amenaza} · exposición ${r.exposicion} · vulnerabilidad ${r.vulnerabilidad}${r.poblacion?' · '+fmt(r.poblacion)+' hab.':''}</div>
+    ${r.caso?`<div style="margin-top:3px">📁 <b>${esc(r.caso)}</b> · estado: <b>${esc(r.estado||'')}</b></div>`:''}
     ${r.componentes.length?`<table>${r.componentes.map(c=>`<tr><td><span class="fen-tag" style="margin:0 4px 0 0">${esc(c.etiqueta)}</span>${esc(c.nombre)}<div class="sub">${esc(c.detalle)}</div></td><td>${c.intensidad}</td></tr>`).join('')}</table>`:'<div class="sub">Sin amenaza activa.</div>'}</div>`}
 // --- F4: hechos (INDECI, noticias y X) ubicados, con certeza
 let FHECHOS=null,FHLAYER=null;
@@ -593,7 +594,7 @@ function valorLluvia(ub,modo){if(modo==='riesgo')return valorRiesgo(ub);if(modo.
   if(modo==='clase')return {c:COL_CLASE[p.clase]||null,t:p.clase};if(modo==='pct72')return {c:colPct(p.pct72),t:p.pct72==null?'mes normalmente seco: sin %':p.pct72+' %'};return {c:colMm(p[modo]),t:(p[modo]??'—')+' mm'}}
 function leyendaLluvia(modo){const el=$('#fen-ley-lluvia');if(!modo){el.innerHTML='';return}
   if(modo.startsWith('aviso')||modo.startsWith('hua:')){el.innerHTML=leyendaPred(modo);return}
-  if(modo==='riesgo'){el.innerHTML=`<span class="fen-tag" style="margin:0 6px 0 0">Índice propio</span>Riesgo operativo FEN:`+Object.entries(COL_RIESGO).map(([k,c])=>`<span class="sw" style="background:${c}"></span>${esc(k)}`).join('')+` · sin color: sin amenaza activa. Exposición: ${esc(FRIESGO?.exposicion_fuente||'')}.`;return}
+  if(modo==='riesgo'){const nc=Object.values(FRIESGO?.provincias||{}).filter(p=>p.caso).length;el.innerHTML=`<span class="fen-tag" style="margin:0 6px 0 0">Índice propio</span>Riesgo operativo FEN:`+Object.entries(COL_RIESGO).map(([k,c])=>`<span class="sw" style="background:${c}"></span>${esc(k)}`).join('')+` · sin color: sin amenaza activa · contorno grueso: caso FEN abierto (${nc}). Exposición: ${esc(FRIESGO?.exposicion_fuente||'')}.`;return}
   const sw=(c,t)=>`<span class="sw" style="background:${c}"></span>${esc(t)}`;
   let h=modo==='clase'?'Lluvia irregular:'+Object.entries(COL_CLASE).map(([k,c])=>sw(c,k)).join('')+' · sin color: normal'
     :modo==='pct72'?'Lluvia de 72 h frente a lo normal:'+DIV.filter(d=>d[0]).map(([c,a,b])=>sw(c,b>1e8?'más de '+a+' %':a+'–'+b+' %')).join('')+' · sin color: 80–125 % o meses normalmente secos'
@@ -602,7 +603,8 @@ function leyendaLluvia(modo){const el=$('#fen-ley-lluvia');if(!modo){el.innerHTM
   el.innerHTML=`<span class="fen-tag" style="margin:0 6px 0 0">${et}</span>${h}<br>Fuente: ${esc(FLLUV?.fuente||'Open-Meteo')}${FLLUV?.actualizado&&modo!=='dia'?' · actualizado '+esc(horaLima(FLLUV.actualizado)):''}. Normal 1991–2020 (NASA POWER, reanálisis MERRA-2).`}
 function pintarLluvia(){if(!FPROV)return;const modo=$('#fen-lluvia').value;$('#fen-dia-ctl').hidden=modo!=='dia';
   FPROV.eachLayer(ly=>{const v=modo?valorLluvia(ly.feature.properties.u,modo):null;
-    ly.setStyle({fillColor:v&&v.c?v.c:'#000',fillOpacity:v&&v.c?.78:0});
+    const cso=FRIESGO&&FRIESGO.provincias[ly.feature.properties.u]?.caso;
+    ly.setStyle({fillColor:v&&v.c?v.c:'#000',fillOpacity:v&&v.c?.78:0,weight:cso?2.6:.6,color:cso?'#3a1500':(document.documentElement.dataset.theme==='dark'?'#8f8e88':'#7a7974')});
     ly.unbindTooltip();if(v)ly.bindTooltip(`${ly.feature.properties.n}: ${v.t}`,{sticky:true})});
   leyendaLluvia(modo)}
 async function cargarLluvia(){try{FLLUV=await fetch('/api/fen/lluvia').then(r=>r.json())}catch(e){return}
