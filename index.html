@@ -60,6 +60,8 @@ body[data-vista="fen"] .grid{display:none}
 #fen-mapa{height:min(68vh,620px);border-radius:8px;border:1px solid var(--line);background:var(--chip);position:relative;isolation:isolate;z-index:0}
 .fen-ctl{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}
 .fen-ctl select,.fen-ctl input{max-width:100%}
+#fen-ley-lluvia .sw{display:inline-block;width:14px;height:10px;border-radius:2px;margin:0 3px 0 10px;vertical-align:middle;border:1px solid var(--line)}
+.fen-pop{min-width:250px;max-width:300px;font-size:12px}.fen-pop b{font-weight:600}.fen-pop table{border-collapse:collapse;width:100%;margin:4px 0}.fen-pop td{padding:1px 4px}.fen-pop td:last-child{text-align:right;font-variant-numeric:tabular-nums}
 .fen-leyenda img{max-width:100%;background:#fff;border-radius:4px;margin-top:6px}
 @media (max-width:640px){#fen-mapa{height:60vh}.fen-k{font-size:22px}}
 .casos-f{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:10px}.casos-f button.on{background:var(--acc);color:#fff;border-color:var(--acc)}
@@ -248,12 +250,19 @@ body.lector .solo-admin,body.lector #fuentes button,body.lector .hist-card{displ
     <div class="card">
       <h2>Mapa del Perú · lluvias y peligros</h2>
       <div class="fen-ctl">
+        <label>Lluvia <select id="fen-lluvia"><option value="">Ninguna</option>
+          <option value="clase">Lluvia irregular ahora (clase)</option><option value="pct72">72 h · % de lo normal</option>
+          <option value="h24">Últimas 24 h (mm)</option><option value="h72">Últimas 72 h (mm)</option><option value="d7">Últimos 7 días (mm)</option>
+          <option value="pron24">Próximas 24 h (mm)</option><option value="pron72">Próximas 72 h (mm)</option>
+          <option value="dia">Histórico por día</option></select></label>
         <label>Capa oficial <select id="fen-capa"><option value="">Ninguna</option></select></label>
         <label>Horizonte <select id="fen-hor"></select></label>
         <label>Opacidad <input type="range" id="fen-op" min="20" max="100" value="70" aria-label="Opacidad de la capa"></label>
         <span class="sub" id="fen-capa-tag"></span>
       </div>
+      <div class="fen-ctl" id="fen-dia-ctl" hidden><label style="flex:1;min-width:220px">Día <input type="range" id="fen-dia" min="0" max="0" value="0" style="width:100%" aria-label="Día del histórico"></label><b id="fen-dia-txt"></b></div>
       <div id="fen-mapa" role="region" aria-label="Mapa del Perú"></div>
+      <div id="fen-ley-lluvia" class="sub" style="margin-top:6px"></div>
       <div class="fen-ctl" style="margin-top:10px"><label style="flex:1;min-width:220px">Ubicar un texto <input id="fen-txt" style="width:100%" placeholder="Ej.: huaico en Chosica, se inundó la agencia de Sullana"></label><button id="fen-ubicar">Ubicar</button></div>
       <div class="sub" id="fen-ubic"></div>
       <div class="fen-leyenda" id="fen-leyenda"></div>
@@ -481,7 +490,10 @@ async function iniciarMapaFen(){if(FMAP){setTimeout(()=>FMAP.invalidateSize(),0)
   L.geoJSON(dep,{pane:'fondo',style:{color:oscuro?'#c3c2b7':'#52514e',weight:0,fillColor:css.getPropertyValue('--surface').trim(),fillOpacity:1},interactive:false}).addTo(FMAP);
   L.geoJSON(dep,{style:{color:oscuro?'#c3c2b7':'#52514e',weight:1.4,fill:false},interactive:false}).addTo(FMAP);
   FPROV=L.geoJSON(prov,{style:{color:oscuro?'#8f8e88':'#7a7974',weight:.6,fillOpacity:0},
-    onEachFeature:(ft,ly)=>ly.on('click',()=>ly.bindPopup(`<b>${esc(ft.properties.n)}</b><br><span class="sub">Provincia · ubigeo ${esc(ft.properties.u)}</span>`).openPopup())}).addTo(FMAP);
+    onEachFeature:(ft,ly)=>ly.on('click',()=>abrirZonaFen(ft,ly))}).addTo(FMAP);
+  $('#fen-lluvia').onchange=()=>{if($('#fen-lluvia').value==='dia')cargarDia();else pintarLluvia()};
+  $('#fen-dia').oninput=()=>{clearTimeout(FDIA_T);FDIA_T=setTimeout(cargarDia,250)};
+  cargarLluvia();
   const sel=$('#fen-capa');sel.innerHTML='<option value="">Ninguna</option>'+Object.entries(FEN.capas_senamhi).map(([k,c])=>`<option value="${esc(k)}">${esc(c.titulo)}</option>`).join('');
   sel.onchange=capaFen;$('#fen-hor').onchange=capaFen;$('#fen-op').oninput=()=>FWMS&&FWMS.setOpacity($('#fen-op').value/100);
   $('#fen-ubicar').onclick=async()=>{const t=$('#fen-txt').value.trim();if(!t)return;
@@ -491,6 +503,49 @@ async function iniciarMapaFen(){if(FMAP){setTimeout(()=>FMAP.invalidateSize(),0)
     const ubs=new Set(L_.map(z=>z.ubigeo.slice(0,4)));const feats=prov.features.filter(f=>ubs.has(f.properties.u)||L_.some(z=>z.nivel==='depa'&&f.properties.u.startsWith(z.ubigeo)));
     if(feats.length){FMARCA=L.geoJSON({type:'FeatureCollection',features:feats},{style:{color:getComputedStyle(document.documentElement).getPropertyValue('--acc').trim()||'#2a78d6',weight:2.5,fillOpacity:.15},interactive:false}).addTo(FMAP);FMAP.fitBounds(FMARCA.getBounds(),{maxZoom:9,padding:[20,20]})}};
   $('#fen-txt').onkeydown=e=>{if(e.key==='Enter')$('#fen-ubicar').click()}}
+// --- F2: lluvia observada (modelo) y su anomalía por provincia
+let FLLUV=null,FDIA=null,FDIA_T=null;
+const AZUL=['#deebf7','#c6dbef','#9ecae1','#6baed6','#4292c6','#2171b5','#084594'],CORTES_MM=[1,5,10,20,40,80,150];
+const COL_CLASE={Moderada:'#9ecae1',Fuerte:'#4292c6',Extrema:'#08306b'};
+const DIV=[['#a6611a',0,50],['#dfc27d',50,80],[null,80,125],['#80cdc1',125,200],['#35978f',200,300],['#01665e',300,1e9]];
+function colMm(v){if(v==null||v<CORTES_MM[0])return null;let i=0;while(i<CORTES_MM.length-1&&v>=CORTES_MM[i+1])i++;return AZUL[i]}
+function colPct(v){if(v==null)return null;const d=DIV.find(([,a,b])=>v>=a&&v<b);return d?d[0]:null}
+function valorLluvia(ub,modo){if(modo==='dia'){const d=FDIA&&FDIA.provincias[ub];return d?(d.clase!=='Normal'?{c:COL_CLASE[d.clase],t:d.mm+' mm · '+d.clase}:{c:colMm(d.mm),t:d.mm+' mm'}):null}
+  const p=FLLUV&&FLLUV.provincias[ub];if(!p)return null;
+  if(modo==='clase')return {c:COL_CLASE[p.clase]||null,t:p.clase};if(modo==='pct72')return {c:colPct(p.pct72),t:p.pct72==null?'mes normalmente seco: sin %':p.pct72+' %'};return {c:colMm(p[modo]),t:(p[modo]??'—')+' mm'}}
+function leyendaLluvia(modo){const el=$('#fen-ley-lluvia');if(!modo){el.innerHTML='';return}
+  const sw=(c,t)=>`<span class="sw" style="background:${c}"></span>${esc(t)}`;
+  let h=modo==='clase'?'Lluvia irregular:'+Object.entries(COL_CLASE).map(([k,c])=>sw(c,k)).join('')+' · sin color: normal'
+    :modo==='pct72'?'Lluvia de 72 h frente a lo normal:'+DIV.filter(d=>d[0]).map(([c,a,b])=>sw(c,b>1e8?'más de '+a+' %':a+'–'+b+' %')).join('')+' · sin color: 80–125 % o meses normalmente secos'
+    :'mm:'+AZUL.map((c,i)=>sw(c,CORTES_MM[i]+(i<AZUL.length-1?'–'+CORTES_MM[i+1]:'+'))).join('')+(modo==='dia'?' · los colores de clase marcan días irregulares':'');
+  const et=/^pron/.test(modo)?'Predicción':'Hecho · modelo';
+  el.innerHTML=`<span class="fen-tag" style="margin:0 6px 0 0">${et}</span>${h}<br>Fuente: ${esc(FLLUV?.fuente||'Open-Meteo')}${FLLUV?.actualizado&&modo!=='dia'?' · actualizado '+esc(horaLima(FLLUV.actualizado)):''}. Normal 1991–2020 (NASA POWER, reanálisis MERRA-2).`}
+function pintarLluvia(){if(!FPROV)return;const modo=$('#fen-lluvia').value;$('#fen-dia-ctl').hidden=modo!=='dia';
+  FPROV.eachLayer(ly=>{const v=modo?valorLluvia(ly.feature.properties.u,modo):null;
+    ly.setStyle({fillColor:v&&v.c?v.c:'#000',fillOpacity:v&&v.c?.78:0});
+    ly.unbindTooltip();if(v)ly.bindTooltip(`${ly.feature.properties.n}: ${v.t}`,{sticky:true})});
+  leyendaLluvia(modo)}
+async function cargarLluvia(){try{FLLUV=await fetch('/api/fen/lluvia').then(r=>r.json())}catch(e){return}
+  const r=$('#fen-dia');r.max=Math.max(0,FLLUV.fechas.length-1);r.value=r.max;pintarLluvia()}
+async function cargarDia(){const f=FLLUV&&FLLUV.fechas[$('#fen-dia').value];if(!f)return;
+  $('#fen-dia-txt').textContent=new Date(f+'T12:00:00').toLocaleDateString('es-PE',{weekday:'short',day:'numeric',month:'short',year:'numeric'});
+  try{FDIA=await fetch('/api/fen/lluvia/dia?fecha='+f).then(r=>r.json())}catch(e){return}pintarLluvia()}
+function graficaZona(z){const s=z.serie;if(!s.length)return '<div class="sub">Sin histórico todavía.</div>';
+  const mesHoy=String(new Date().getMonth()+1),n=(z.normales||{})[mesHoy]||{},p95=Math.max(n.p95||0,z.umbral_region[1]),W=250,H=70,mx=Math.max(p95*1.15,...s.map(x=>x.mm),1),bw=W/s.length;
+  const bars=s.map((x,i)=>{const h=x.mm/mx*(H-4);return `<rect x="${(i*bw).toFixed(1)}" y="${(H-h).toFixed(1)}" width="${Math.max(1,bw-1).toFixed(1)}" height="${h.toFixed(1)}" fill="${x.mm>=p95?'#08306b':'#6baed6'}"><title>${x.fecha}: ${x.mm} mm</title></rect>`}).join('');
+  const y=H-p95/mx*(H-4);
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}" role="img" aria-label="Lluvia diaria de 45 días">${bars}<line x1="0" x2="${W}" y1="${y.toFixed(1)}" y2="${y.toFixed(1)}" stroke="#d6453a" stroke-dasharray="3 2"/></svg><div class="sub">Lluvia diaria, 45 días · línea: umbral fuerte (${p95.toFixed(0)} mm/día)</div>`}
+async function abrirZonaFen(ft,ly){ly.bindPopup('<span class="sub">Cargando…</span>',{maxWidth:320}).openPopup();
+  let z;try{z=await fetch('/api/fen/zona?ubigeo='+ft.properties.u).then(r=>r.json())}catch(e){return}
+  if(z.error){ly.setPopupContent(esc(z.error));return}
+  const a=z.ahora||{},reg=z.zona.region||'';
+  ly.setPopupContent(`<div class="fen-pop"><b style="font-size:14px">${esc(z.zona.nombre)}</b> <span class="sub">${esc(z.zona.departamento)} · ${esc(reg)}</span>
+    <div style="margin-top:6px"><span class="fen-tag" style="margin:0">Hecho · modelo</span>${a.clase&&a.clase!=='Normal'?` <b>${esc(a.clase)}</b>`:''}</div>
+    <table><tr><td>Últimas 24 h</td><td>${a.h24??'—'} mm</td></tr><tr><td>Últimas 72 h</td><td>${a.h72??'—'} mm${a.pct72!=null?' ('+a.pct72+' % de lo normal)':a.h72?' (mes en que normalmente casi no llueve)':''}</td></tr><tr><td>Últimos 7 días</td><td>${a.d7??'—'} mm</td></tr></table>
+    ${a.motivo?`<div class="sub">${esc(a.motivo)}</div>`:''}
+    <div style="margin-top:6px"><span class="fen-tag" style="margin:0">Predicción</span></div>
+    <table><tr><td>Próximas 24 h</td><td>${a.pron24??'—'} mm${a.prob24!=null?' · prob. '+a.prob24+' %':''}</td></tr><tr><td>Próximas 72 h</td><td>${a.pron72??'—'} mm</td></tr></table>
+    ${graficaZona(z)}</div>`);ly.closePopup();ly.openPopup()}  // reabrir: centra el mapa con el tamaño final
 async function abrirFen(recargar){if(!FEN||recargar){try{FEN=await fetch('/api/fen/resumen').then(r=>r.json())}catch(e){return}}
   pintarFranjaFen();iniciarMapaFen()}
 // ---------- sesión ----------

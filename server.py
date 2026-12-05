@@ -8812,6 +8812,166 @@ CAPAS_SENAMHI = {
 }
 
 
+# ---------------- FEN · F2: lluvia observada (modelo Open-Meteo) y su anomalía frente a la normal 1991-2020 ---------
+CLIMA = {}                       # ubigeo de provincia -> mes ("1".."12") -> normales (scripts/fen_clima.py)
+UMBRALES_REGION = {"costa": [10, 20, 40], "sierra": [15, 25, 40], "selva": [40, 60, 90]}  # mm en 24 h: mod/fuerte/extr
+CLASES_LLUVIA = ["Normal", "Moderada", "Fuerte", "Extrema"]
+
+
+def cargar_clima():
+    try:
+        with open(os.path.join(DIR_STATIC, "geo", "clima_normales.json"), encoding="utf-8") as f:
+            CLIMA.update(json.load(f))
+    except (OSError, ValueError):
+        print("  FEN: falta static/geo/clima_normales.json (scripts/fen_clima.py)", flush=True)
+
+
+def _tabla_lluvia(con):
+    con.execute("CREATE TABLE IF NOT EXISTS lluvia_obs (ubigeo TEXT, fecha TEXT, mm REAL, fuente TEXT, "
+                "PRIMARY KEY (ubigeo, fecha, fuente))")
+    con.execute("CREATE INDEX IF NOT EXISTS idx_lluvia_obs_fecha ON lluvia_obs (fecha)")
+    con.execute("CREATE TABLE IF NOT EXISTS lluvia_pron (ubigeo TEXT, emitido TEXT, fecha TEXT, mm REAL, prob REAL, "
+                "fuente TEXT, PRIMARY KEY (ubigeo, fecha, fuente))")
+    con.execute("CREATE TABLE IF NOT EXISTS lluvia_ahora (ubigeo TEXT PRIMARY KEY, actualizado TEXT, h24 REAL, h72 REAL, "
+                "d7 REAL, pron24 REAL, pron72 REAL, prob24 REAL, clase TEXT, motivo TEXT, pct72 REAL)")
+
+
+def _umbral_region(ubigeo):
+    reg = (ZONAS.get(ubigeo) or {}).get("region", "sierra")
+    return CONFIG.get("fen", {}).get("umbrales_region", UMBRALES_REGION).get(reg, UMBRALES_REGION["sierra"]), reg
+
+
+def _vs_normal(mm, normal, dias):
+    """«350 % de lo normal», o una frase si en ese mes casi no llueve (un porcentaje de casi cero no dice nada)."""
+    if not normal or normal < 5:
+        return "en un mes en que normalmente casi no llueve"
+    return f"{mm / normal * 100:.0f} % de lo normal para {dias} días"
+
+
+def clasificar_lluvia(ubigeo, h24, h72=None, d7=None, mes=None):
+    """Clase de intensidad (Normal/Moderada/Fuerte/Extrema) y el motivo, según los percentiles del mes de la provincia
+    y los pisos absolutos de su región natural (en la costa árida los percentiles son casi cero)."""
+    mes = str(mes or ahora().astimezone(LIMA).month)
+    n = (CLIMA.get(ubigeo[:4]) or {}).get(mes) or {}
+    piso, reg = _umbral_region(ubigeo[:4])
+    pct = [n.get("p90", 0), n.get("p95", 0), n.get("p99", 0)]
+    mult3, mult7 = [2, 3, None], [None, None, 4]
+    for k in (2, 1, 0):
+        lim = max(pct[k], piso[k])
+        if h24 is not None and h24 >= lim:
+            return CLASES_LLUVIA[k + 1], f"{h24:.0f} mm en 24 h (umbral {lim:.0f} mm en {reg})"
+        # 72 h y 7 días exigen además un piso absoluto proporcional (1,5× y 3× el de 24 h): en zonas secas un
+        # porcentaje alto de "lo normal" puede ser poca lluvia, y modelo y climatología vienen de fuentes distintas
+        if h72 is not None and mult3[k] and n.get("normal_3d") and h72 >= max(mult3[k] * n["normal_3d"], 1.5 * piso[k]):
+            return CLASES_LLUVIA[k + 1], f"{h72:.0f} mm en 72 h ({_vs_normal(h72, n['normal_3d'], 3)})"
+        if d7 is not None and mult7[k] and n.get("normal_7d") and d7 >= max(mult7[k] * n["normal_7d"], 3 * piso[k]):
+            return CLASES_LLUVIA[k + 1], f"{d7:.0f} mm en 7 días ({_vs_normal(d7, n['normal_7d'], 7)})"
+    return "Normal", ""
+
+
+def fen_lluvia(past_days=None):
+    """Lluvia de las provincias (horaria, últimos días y próximos 3) en lotes de 50 puntos por llamada."""
+    provs = [z for z in ZONAS.values() if z["nivel"] == "prov"]
+    if not provs:
+        raise RutaInactiva("Falta la base geográfica (static/geo/zonas.json)")
+    if past_days is None:
+        with _db_lock, db() as con:
+            _tabla_lluvia(con)
+            dias = con.execute("SELECT COUNT(DISTINCT fecha) FROM lluvia_obs").fetchone()[0]
+        past_days = 92 if dias < 30 else 7  # la primera vez llena 3 meses de histórico
+    ahora_l = ahora().astimezone(LIMA)
+    hoy, marca = ahora_l.date().isoformat(), ahora_l.strftime("%Y-%m-%dT%H:00")
+    obs, pron, act = [], [], []
+    for i in range(0, len(provs), 50):
+        lote = provs[i:i + 50]
+        url = ("https://api.open-meteo.com/v1/forecast?latitude=" + ",".join(f"{z['lat']:.3f}" for z in lote)
+               + "&longitude=" + ",".join(f"{z['lon']:.3f}" for z in lote)
+               + f"&hourly=precipitation&daily=precipitation_sum,precipitation_probability_max&past_days={past_days}"
+               "&forecast_days=3&timezone=America%2FLima")
+        d = json.loads(http_get(url, timeout=90))
+        for z, r in zip(lote, d if isinstance(d, list) else [d]):
+            ht, hv = r["hourly"]["time"], [v or 0.0 for v in r["hourly"]["precipitation"]]
+            k = max((j for j, t in enumerate(ht) if t <= marca), default=0)
+            h24, h72, d7 = sum(hv[max(0, k - 23):k + 1]), sum(hv[max(0, k - 71):k + 1]), sum(hv[max(0, k - 167):k + 1])
+            p24, p72 = sum(hv[k + 1:k + 25]), sum(hv[k + 1:k + 73])
+            dt, dv, dp = r["daily"]["time"], r["daily"]["precipitation_sum"], r["daily"].get("precipitation_probability_max") or []
+            prob24 = None
+            for j, f in enumerate(dt):
+                if f < hoy:
+                    obs.append((z["ubigeo"], f, dv[j] or 0.0, "Open-Meteo"))
+                else:
+                    pr = dp[j] if j < len(dp) else None
+                    pron.append((z["ubigeo"], iso(ahora()), f, dv[j] or 0.0, pr, "Open-Meteo"))
+                    if f > hoy and prob24 is None:
+                        prob24 = pr
+            clase, motivo = clasificar_lluvia(z["ubigeo"], h24, h72, d7)
+            n3 = ((CLIMA.get(z["ubigeo"]) or {}).get(str(ahora_l.month)) or {}).get("normal_3d")
+            act.append((z["ubigeo"], iso(ahora()), round(h24, 1), round(h72, 1), round(d7, 1), round(p24, 1),
+                        round(p72, 1), prob24, clase, motivo, round(h72 / n3 * 100) if n3 and n3 >= 5 else None))
+        time.sleep(2)
+    with _db_lock, db() as con:
+        _tabla_lluvia(con)
+        con.executemany("INSERT OR REPLACE INTO lluvia_obs VALUES (?, ?, ?, ?)", obs)
+        con.execute("DELETE FROM lluvia_pron WHERE fuente = 'Open-Meteo'")
+        con.executemany("INSERT OR REPLACE INTO lluvia_pron VALUES (?, ?, ?, ?, ?, ?)", pron)
+        con.executemany("INSERT OR REPLACE INTO lluvia_ahora VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", act)
+        con.execute("DELETE FROM lluvia_obs WHERE fecha < ?", ((ahora_l.date() - timedelta(days=800)).isoformat(),))
+    fuera = sum(1 for a in act if a[8] != "Normal")
+    return f"{len(act)} provincias; {fuera} con lluvia fuera de lo normal"
+
+
+def fen_lluvia_actual():
+    with _db_lock, db() as con:
+        _tabla_lluvia(con)
+        filas = con.execute("SELECT * FROM lluvia_ahora").fetchall()
+        fechas = [r[0] for r in con.execute("SELECT DISTINCT fecha FROM lluvia_obs ORDER BY fecha DESC LIMIT 400")]
+    cols = ("ubigeo", "actualizado", "h24", "h72", "d7", "pron24", "pron72", "prob24", "clase", "motivo", "pct72")
+    provs = {r[0]: dict(zip(cols[1:], r[1:])) for r in filas}
+    return {"actualizado": max((p["actualizado"] for p in provs.values()), default=None), "provincias": provs,
+            "fechas": list(reversed(fechas)), "clases": CLASES_LLUVIA, "fuente": "Open-Meteo (modelo, no estaciones)"}
+
+
+def fen_lluvia_dia(fecha):
+    fecha = datetime.fromisoformat(str(fecha)[:10]).date().isoformat()
+    with _db_lock, db() as con:
+        _tabla_lluvia(con)
+        filas = con.execute("SELECT ubigeo, mm FROM lluvia_obs WHERE fecha = ?", (fecha,)).fetchall()
+    mes = int(fecha[5:7])
+    return {"fecha": fecha, "provincias": {u: {"mm": round(mm, 1), "clase": clasificar_lluvia(u, mm, mes=mes)[0]}
+                                           for u, mm in filas}}
+
+
+def fen_zona(ubigeo):
+    """Panel de una provincia: lluvia diaria de 45 días frente a su P95 y normal, ahora y pronóstico."""
+    u = str(ubigeo)[:4]
+    z = ZONAS.get(u)
+    if not z:
+        raise ValueError("Zona no encontrada")
+    desde = (ahora().astimezone(LIMA).date() - timedelta(days=45)).isoformat()
+    with _db_lock, db() as con:
+        _tabla_lluvia(con)
+        serie = con.execute("SELECT fecha, mm FROM lluvia_obs WHERE ubigeo = ? AND fecha >= ? ORDER BY fecha",
+                            (u, desde)).fetchall()
+        pron = con.execute("SELECT fecha, mm, prob FROM lluvia_pron WHERE ubigeo = ? ORDER BY fecha", (u,)).fetchall()
+        act = con.execute("SELECT * FROM lluvia_ahora WHERE ubigeo = ?", (u,)).fetchone()
+    cols = ("ubigeo", "actualizado", "h24", "h72", "d7", "pron24", "pron72", "prob24", "clase", "motivo", "pct72")
+    return {"zona": z, "normales": CLIMA.get(u, {}), "serie": [{"fecha": f, "mm": round(m, 1)} for f, m in serie],
+            "pronostico": [{"fecha": f, "mm": round(m, 1), "prob": p} for f, m, p in pron],
+            "ahora": dict(zip(cols, act)) if act else None, "umbral_region": _umbral_region(u)[0]}
+
+
+def trabajador_lluvia():
+    time.sleep(90)
+    while True:
+        try:
+            ruta_ok("FEN", "Lluvia por provincia (Open-Meteo)", fen_lluvia())
+        except RutaInactiva as e:
+            ruta_inactiva("FEN", "Lluvia por provincia (Open-Meteo)", str(e))
+        except Exception as e:
+            ruta_fallo("FEN", "Lluvia por provincia (Open-Meteo)", e)
+        time.sleep(CONFIG.get("fen", {}).get("lluvia_cada_min", 60) * 60)
+
+
 def trabajador_fen():
     """Proyección del FEN: índices al arrancar y cada 6 h (cambian semanal o mensualmente)."""
     time.sleep(60)
@@ -10051,6 +10211,18 @@ class Handler(BaseHTTPRequestHandler):
             return
         if u.path == "/api/fen/resumen":
             return self._send(fen_resumen())
+        if u.path == "/api/fen/lluvia":
+            return self._send(fen_lluvia_actual())
+        if u.path == "/api/fen/lluvia/dia":
+            try:
+                return self._send(fen_lluvia_dia(qs.get("fecha", [""])[0]))
+            except ValueError:
+                return self._send({"error": "Fecha no válida"}, code=400)
+        if u.path == "/api/fen/zona":
+            try:
+                return self._send(fen_zona(qs.get("ubigeo", [""])[0]))
+            except ValueError as e:
+                return self._send({"error": str(e)}, code=404)
         if u.path == "/api/fen/ubicar":  # prueba del nomenclátor
             return self._send({"lugares": ubicar(qs.get("texto", [""])[0][:500])})
         if u.path == "/api/mantenimiento":  # candidatos a retirar y lo ya retirado
@@ -10435,7 +10607,9 @@ def main():
     threading.Thread(target=planificador, daemon=True).start()
     threading.Thread(target=trabajador_trends, daemon=True).start()
     cargar_zonas()
+    cargar_clima()
     threading.Thread(target=trabajador_fen, daemon=True).start()
+    threading.Thread(target=trabajador_lluvia, daemon=True).start()
     threading.Thread(target=trabajador_archivo, daemon=True).start()
     threading.Thread(target=trabajador_sync, daemon=True).start()
     threading.Thread(target=trabajador_notificaciones, daemon=True).start()

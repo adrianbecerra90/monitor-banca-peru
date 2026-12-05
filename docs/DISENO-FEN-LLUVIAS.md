@@ -100,7 +100,7 @@ Todas fueron verificadas el 04/12/2026 desde este equipo, salvo las marcadas con
 
 ### 5.1 Climatología (se calcula una vez, fuera de línea)
 
-- Para cada uno de los 196 puntos y cada mes se descarga la lluvia diaria de **1991 a 2020** de Open-Meteo Archive (ERA5). Son 196 puntos por 30 años, en pocas llamadas con varias coordenadas, respetando el ritmo.
+- Para cada uno de los 195 puntos y cada mes se descarga la lluvia diaria de **1991 a 2020** de **NASA POWER** (reanálisis MERRA-2, una consulta por punto, sin clave). *Cambio en la implementación:* el plan gratuito de Open-Meteo cuenta 30 años diarios como ~780 consultas por punto, lo que tomaría más de dos semanas.
 - Se guarda en la tabla `clima_normales`:
   - normal mensual (mm);
   - percentiles diarios P75, P90, P95 y P99 de los días con lluvia;
