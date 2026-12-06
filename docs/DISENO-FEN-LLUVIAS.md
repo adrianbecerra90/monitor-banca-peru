@@ -505,3 +505,15 @@ Las primeras 34 horas en producción, del 05/12 a las 00:00 al 06/12 a las 13:35
 - **Nivel.** Grave o Crítico solo con afectación operativa (Crítico con riesgo ≥ 80). El peligro natural solo, sin afectación, queda en Medio (riesgo ≥ 60) o Leve. El nivel del caso sigue al estado actual y puede bajar.
 - **Resumen diario de las 07:00.** Pasa a prioridad baja. Agrega «Cambios en 24 h»: casos nuevos, confirmados y cerrados, que se guardan en la tabla `fen_eventos`. Nada se pierde, solo deja de llegar suelto.
 - **Lista de casos.** Por defecto muestra los «Casos operativos»: quejas, caídas, ciberseguridad y FEN con afectación. Los FEN de lluvia se ven con el filtro «FEN · lluvias», y la insignia de la pestaña cuenta solo los operativos.
+
+## 20. Hechos que no son del FEN (ajuste del 06/12/2026)
+
+El 06/12 se abrieron dos casos con «afectación operativa» en Ica y en Acobamba. Venían de publicaciones en X que pedían ayuda para animales («Yape/plin: 9…», PayPal). El texto mencionaba lluvia y la palabra «plin» contaba como afectación a entidades. Se corrigió así:
+
+- **Hechos FEN.** Se descartan los pedidos de donación o ayuda con un número de billetera o PayPal (`COLECTA_FEN`) y lo que el monitor ya trata como ruido (`RUIDO`).
+- **`AFECTA_RE`.** Exige un canal de una entidad financiera: agencia, cajero, agente bancario, sucursal, oficina del banco o «sin sistema». Ya no bastan palabras sueltas como «cerrado», «sin luz», «yape» o «plin».
+- **Entidades afectadas.** No cuentan Yape, Plin, la SBS ni el BCRP.
+- **Afectación operativa.**
+  - No se declara con un hecho de certeza «Rumor».
+  - Solo abre un caso si el riesgo de la provincia es ≥ 35.
+  - Si deja de sostenerse, el caso baja de estado sin avisar.

@@ -4787,8 +4787,21 @@ def _bajo_minimo_comentarios(b):
     with _db_lock, db() as con:
         filas = con.execute("SELECT bancos, meta FROM items WHERE oculto = 0 AND (sentimiento = 'negativo' OR es_queja = 1) "
                             "AND fecha >= ? AND fecha <= ?", (iso(ahora() - timedelta(minutes=30)), iso(ahora()))).fetchall()
-    n = sum(1 for r in filas if b in json.loads(r["bancos"] or "[]") and _es_de_usuario(json.loads(r["meta"] or "{}")))
+    dueno = dueno_plin()
+    n = sum(1 for r in filas if _es_de_entidad(b, json.loads(r["bancos"] or "[]"), dueno)
+            and _es_de_usuario(json.loads(r["meta"] or "{}")))
     return n < minimo
+
+
+def _reabre_caso(previo, t, cfg):
+    """Una falla que vuelve es el mismo caso: antes de 'reabrir_horas' (24 h) si se había cerrado por falta de quejas,
+    y antes de 'reabrir_tras_restablecimiento_horas' (6 h) si la entidad había comunicado el restablecimiento (una
+    recaída el mismo día no es un incidente nuevo)."""
+    if not previo or not previo.get("caso"):
+        return False
+    if previo.get("restablecido"):
+        return t - previo["restablecido"] < cfg.get("reabrir_tras_restablecimiento_horas", 6) * 3600
+    return t - previo.get("cerrado", 0) < cfg.get("reabrir_horas", 24) * 3600
 
 
 def _evento_registrar(medida, k, nivel, usuarios, origen):
@@ -4805,8 +4818,7 @@ def _evento_registrar(medida, k, nivel, usuarios, origen):
             tema = TEMA_ORIGEN.get(origen, "Pico de quejas") if medida == "quejas" else "Pico de menciones críticas"
             if _sin_interrupcion(k):
                 tema = "Quejas y riesgo reputacional"
-            if previo.get("caso") and not previo.get("restablecido") and \
-                    t - previo.get("cerrado", 0) < cfg.get("reabrir_horas", 24) * 3600:
+            if _reabre_caso(previo, t, cfg):
                 caso = previo["caso"]  # vuelve antes de 24 h: el mismo caso (un problema de varios días), no uno nuevo
                 with _db_lock, db() as con:
                     con.execute("UPDATE casos SET estado = 'abierto', cierre = NULL, cierre_motivo = NULL WHERE id = ?", (caso,))
@@ -4859,10 +4871,11 @@ def _acumulado_evento(ev, desde=None):
         filas = con.execute(f"SELECT id, fuente, bancos, autor, fecha, meta FROM items WHERE oculto = 0 AND "
                             f"{MEDIDAS_PICO[ev['medida']]} AND fecha >= ? AND fecha <= ?", (iso(desde), iso(ahora()))).fetchall()
     n, autores, fuentes, fechas = 0, set(), set(), []
+    dueno = dueno_plin()
     for r in filas:
         if _origen(r["id"], r["fuente"]) not in disp or not _es_de_usuario(json.loads(r["meta"] or "{}")):
             continue
-        if ev["entidad"] != "Total" and ev["entidad"] not in json.loads(r["bancos"] or "[]"):
+        if ev["entidad"] != "Total" and not _es_de_entidad(ev["entidad"], json.loads(r["bancos"] or "[]"), dueno):
             continue
         n += 1
         autores.add((r["autor"] or r["id"]).lower())
@@ -5012,6 +5025,105 @@ RANGO_CERTEZA = {"usuarios": 0, "corroborada": 1, "confirmada": 2}
 TXT_CERTEZA = {"usuarios": "solo usuarios", "corroborada": "corroborada", "confirmada": "confirmada por la entidad"}
 
 
+# ---- Plin: billetera de varios bancos. Una falla de Plin suele ser la de un banco (el «Plin de Interbank»); solo es
+# de Plin cuando la reportan clientes de varios bancos sin que predomine uno.
+CFG_PLIN = {"emisores": ["Interbank", "BBVA Perú", "Scotiabank Perú", "Banco Pichincha"], "predominio": 0.7,
+            "minimo": 2, "horas": 6, "peso_oficial": 3}
+_PLIN = {"t": 0.0, "dueno": None, "votos": {}}
+
+
+def _cfg_plin():
+    return {**CFG_PLIN, **CONFIG.get("plin", {})}
+
+
+def dueno_plin():
+    """Banco al que corresponde lo que se dice de Plin en las últimas horas, o None (Plin en general). Vota cada queja
+    o crítica de usuario que nombra Plin y a un solo banco emisor («el Plin de Interbank», «@interbank arreglen su
+    plin»); la cuenta oficial de un emisor que habla de Plin pesa más. Hay dueño si un banco reúne el 70 % o más."""
+    if time.time() - _PLIN["t"] < 120:
+        return _PLIN["dueno"]
+    cfg = _cfg_plin()
+    emisores = set(cfg["emisores"]) & set(BANCOS)
+    with _db_lock, db() as con:
+        filas = con.execute("SELECT bancos, meta, es_queja, sentimiento FROM items WHERE oculto = 0 AND fecha >= ? AND "
+                            "fecha <= ? AND bancos LIKE '%\"Plin\"%'",
+                            (iso(ahora() - timedelta(hours=cfg["horas"])), iso(ahora()))).fetchall()
+    votos = {}
+    for r in filas:
+        meta = json.loads(r["meta"] or "{}")
+        if meta.get("tipo") == "oficial":
+            if meta.get("cuenta") in emisores:
+                votos[meta["cuenta"]] = votos.get(meta["cuenta"], 0) + cfg["peso_oficial"]
+            continue
+        if not (r["es_queja"] or r["sentimiento"] == "negativo") or not _es_de_usuario(meta):
+            continue
+        e = set(json.loads(r["bancos"] or "[]")) & emisores
+        if len(e) == 1:
+            b = e.pop()
+            votos[b] = votos.get(b, 0) + 1
+    total, dueno = sum(votos.values()), None
+    if total >= cfg["minimo"]:
+        top, n = max(votos.items(), key=lambda x: x[1])
+        dueno = top if n / total >= cfg["predominio"] else None
+    _PLIN.update(t=time.time(), dueno=dueno, votos=votos)
+    return dueno
+
+
+def _es_de_entidad(b, bancos, dueno=None):
+    """Un ítem cuenta para la entidad b si la nombra, o si habla de Plin sin nombrar a otro emisor y la falla de Plin
+    es de b. Si Plin tiene dueño, lo de Plin ya no cuenta para «Plin»."""
+    bancos = set(bancos)
+    if b == "Plin" and dueno:
+        return False
+    if b in bancos:
+        return True
+    return b == dueno and "Plin" in bancos and not (bancos & set(_cfg_plin()["emisores"]) - {b})
+
+
+def _entidades_item(n, dueno=None):
+    """Entidades a las que se atribuye un ítem nuevo: la cuenta oficial habla solo por su entidad (un mensaje de
+    @interbank sobre «envíos de Plin a Yape» no confirma una falla de Yape) y Plin pasa a su banco dueño."""
+    if n.get("tipo") == "oficial" and n.get("cuenta"):
+        return [n["cuenta"]]
+    out = []
+    for b in n.get("bancos") or []:
+        b = dueno if (b == "Plin" and dueno) else b
+        if b not in out:
+            out.append(b)
+    return out
+
+
+def _traspasar_plin(dueno):
+    """Si había un evento abierto de «Plin» y ya se sabe que es de un banco, pasa a ese banco: se une a su caso o el
+    caso cambia de entidad (queda la nota)."""
+    with _EVENTOS["lock"]:
+        ev = _EVENTOS["abiertos"].pop("quejas|Plin", None)
+        if not ev:
+            return
+        destino = _EVENTOS["abiertos"].get(f"quejas|{dueno}")
+        if destino:
+            for k in ("max_usuarios", "pico30"):
+                destino[k] = max(destino.get(k) or 0, ev.get(k) or 0)
+            destino["ultima_actividad"] = max(destino.get("ultima_actividad", 0), ev.get("ultima_actividad", 0))
+        else:
+            _EVENTOS["abiertos"][f"quejas|{dueno}"] = {**ev, "entidad": dueno}
+        _guardar_eventos()
+    nota = (f"{ahora().astimezone(LIMA):%d/%m/%Y %H:%M} · monitor: las quejas de Plin son de clientes de {dueno} "
+            f"(votos {_PLIN['votos']}); el evento pasa a {dueno}.")
+    if destino and ev.get("caso") and destino.get("caso") and ev["caso"] != destino["caso"]:
+        try:
+            caso_unir(ev["caso"], destino["caso"], "monitor")
+            with _db_lock, db() as con:
+                con.execute("UPDATE casos SET entidad = ? WHERE id = ?", (dueno, destino["caso"]))
+        except ValueError:
+            pass
+    elif ev.get("caso"):
+        with _db_lock, db() as con:
+            con.execute("UPDATE casos SET entidad = ?, clave = ?, notas = COALESCE(notas || char(10), '') || ? WHERE id = ?",
+                        (dueno, f"quejas|{dueno}", nota, ev["caso"]))
+    print(f"[{datetime.now():%H:%M:%S}] Plin → {dueno}: {nota}", flush=True)
+
+
 def _sin_interrupcion(b):
     """La SBS (supervisor) no tiene interrupciones: lo que se dice de ella es queja o riesgo reputacional."""
     return b in CONFIG.get("notificaciones", {}).get("sin_interrupcion", ["SBS"])
@@ -5060,12 +5172,15 @@ def _senales_caida(b, desde_cierre=None):
             "SELECT fecha, capturado, fuente, autor, texto, bancos, meta, categorias, es_queja FROM items WHERE oculto = 0 "
             "AND fecha >= ? AND capturado <= ? AND capturado >= ?", (iso(t - timedelta(hours=12)), iso(t), piso))]
     quejas, oficial, prensa = [], [], []
+    dueno = dueno_plin()
     for r in filas:
-        if b not in json.loads(r["bancos"] or "[]"):
+        if not _es_de_entidad(b, json.loads(r["bancos"] or "[]"), dueno):
             continue
         meta = json.loads(r["meta"] or "{}")
         tn = normalizar(r["texto"] or "")
         if meta.get("tipo") == "oficial":
+            if meta.get("cuenta") and meta["cuenta"] != b:
+                continue  # la cuenta oficial de otra entidad no confirma la falla de esta
             if r["fecha"] >= iso(t - timedelta(hours=2)) and not (r["texto"] or "").lstrip().startswith("@") and \
                     AVISO_OFICIAL_CAIDA.search(tn) and not AVISO_RESTABLECIDO.search(tn) and not MANTENIMIENTO.search(tn):
                 oficial.append(r)
@@ -5087,6 +5202,9 @@ def evaluar_caida_en_vivo(b):
     """Evalúa la interrupción de una entidad con la matriz y notifica cada cambio de estado del caso."""
     if _sin_interrupcion(b):
         return
+    if b == "Plin" and dueno_plin():
+        _traspasar_plin(dueno_plin())  # es la falla de un banco: la evalúa ese banco con las quejas de Plin
+        return
     cfg = CONFIG.get("notificaciones", {})
     clave, t = f"quejas|{b}", time.time()
     with _EVENTOS["lock"]:
@@ -5101,6 +5219,8 @@ def evaluar_caida_en_vivo(b):
     amplio = (len(q30) >= umbral and len(usuarios30) >= 3) or (len(redes) >= 2 and len(usuarios30) >= 3)
     if not ev and not (amplio or oficial or prensa):
         return
+    if not ev and cerrado.get("restablecido") and t - cerrado["restablecido"] < cfg.get("pico_ventana_min", 30) * 60:
+        return  # la entidad acaba de confirmar el restablecimiento: las quejas de antes no reabren
     # recién cerrado (24 h): la prensa que sigue saliendo sobre lo mismo no lo reabre; solo quejas nuevas o la entidad
     if not ev and cerrado.get("cerrado") and t - cerrado["cerrado"] < 24 * 3600 and not (amplio or oficial):
         return
@@ -5133,8 +5253,7 @@ def evaluar_caida_en_vivo(b):
     if not ev:
         if not nivel:
             return
-        reabre = cerrado and not cerrado.get("restablecido") and cerrado.get("caso") and \
-            t - cerrado.get("cerrado", 0) < cfg.get("reabrir_horas", 24) * 3600
+        reabre = _reabre_caso(cerrado, t, cfg)
         with _EVENTOS["lock"]:
             if reabre:
                 _EVENTOS["cerrados"].pop(clave, None)
@@ -5145,6 +5264,9 @@ def evaluar_caida_en_vivo(b):
             with _db_lock, db() as con:
                 con.execute("UPDATE casos SET estado = 'abierto', cierre = NULL, cierre_motivo = NULL WHERE id = ?", (cerrado["caso"],))
             estado, antes = "Reaparece", "Resuelto"
+            if cerrado.get("restablecido"):
+                detalle += (f"\nVuelve {_duracion(t - cerrado['restablecido'])} después del restablecimiento comunicado "
+                            f"({datetime.fromtimestamp(cerrado['restablecido'], LIMA):%H:%M}): mismo caso.")
         else:
             if not _evento_registrar("quejas", b, nivel, len(usuarios30), "caida"):
                 return  # la entidad acaba de confirmar el restablecimiento: no se reabre con las quejas de antes
@@ -5221,7 +5343,7 @@ def evaluar_caida_en_vivo(b):
 
 def _notificar_estado(b, estado, antes, nivel, detalle, ejemplos, caso, huella=None):
     flecha = f"{antes} → {estado}" if antes else estado
-    titulo = f"{estado} · {b}: interrupción"
+    titulo = f"{estado} · {b}{f' (incluye Plin de {b})' if dueno_plin() == b else ''}: interrupción"
     texto = f"Estado: {flecha} · Nivel: {nivel}.\n{detalle}" + (f"\n{ejemplos}" if ejemplos else "")
     _avisar_evento(titulo, texto, "Interrupción", nivel, caso=caso, huella={"tipo": "estado", "estado": estado, **(huella or {})},
                    prioridad="urgent" if nivel == "Crítico" else "high", etiquetas="rotating_light" if nivel == "Crítico" else "warning")
@@ -5238,7 +5360,9 @@ def avisar_graves(nuevos):
     corte = iso(ahora() - timedelta(hours=2))  # solo lo reciente (no cargas históricas ni publicaciones viejas)
     ventana = cfg.get("graves_ventana_min", 30) * 60
     interrupciones = set()
+    dueno = dueno_plin()
     for n in nuevos:
+        n = {**n, "bancos": _entidades_item(n, dueno)}
         if n.get("fecha", "") < corte or n.get("tipo") in ("post_oficial", "alerta_ciber"):
             continue
         t_norm = normalizar(n.get("texto", ""))
@@ -5341,7 +5465,9 @@ def revisar_umbral_notificar():
 
 
 def _revisar_pico(cfg, medida):
-    clave_fn = lambda r: ["Total"] + json.loads(r["bancos"] or "[]")
+    dueno = dueno_plin()
+    clave_fn = lambda r: ["Total"] + list(dict.fromkeys(dueno if (b == "Plin" and dueno) else b
+                                                         for b in json.loads(r["bancos"] or "[]")))
     minutos = cfg.get("pico_ventana_min", 30)
     umbrales = _umbrales_por_tramo(clave_fn, cfg.get("dias_base", 7), medida, minutos)
     disp = fuentes_disponibles()
@@ -9264,8 +9390,14 @@ RETROSPECTIVO_RE = re.compile(r"\b(a (casi |mas de |poco mas de )?(un|dos|tres|c
                               r"anos?|hace (casi |mas de )?(un|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|\d+) anos?|"
                               r"aniversario|se cumplen|se cumple (un|1) ano|recordamos|recuerdan|recordando|"
                               r"(en|del|de) (19[89]\d|20[01]\d|202[0-5])\b|nino costero (de )?(2017|2023)|ciclon yaku)")
-AFECTA_RE = re.compile(r"agencia|oficina|cajero|agente|sucursal|caja municipal|cooperativa|sin sistema|sin senal|"
-                       r"sin luz|sin internet|no hay atencion|cerrad[oa]|yape|plin")
+# Afectación a entidades: el texto tiene que hablar de un canal físico o del sistema de una entidad financiera (antes
+# bastaba «cerrado», «sin luz» o «yape»: una colecta «Yape/plin: 9…» quedaba como afectación operativa)
+AFECTA_RE = re.compile(r"\b(agencias?|cajeros?|agentes? (bancari\w*|bcp|bbva|interbank|scotiabank|multired|kasnet|del banco)|"
+                       r"sucursal(es)?|oficinas? (del banco|bancari\w*|de la caja)|caja municipal|cooperativa|"
+                       r"(banco|agencia|caja)s? (cerrad[oa]s?|sin (sistema|atencion|luz))|sin sistema)\b")
+NO_AFECTA = {"Yape", "Plin", "SBS", "BCRP"}  # billeteras y reguladores no tienen agencias que se inunden
+# pedidos de donaciones o ayuda con un número de billetera o PayPal: no son hechos del FEN
+COLECTA_FEN = re.compile(r"paypal|(yape|plin)[^.\n]{0,15}9\d{2}[\s.-]?\d{3}[\s.-]?\d{3}|ayuda ?urgente|#ayuda")
 CERTEZAS_FEN = ["Rumor", "Reportado", "Corroborado", "Confirmado"]
 INDECI_LISTA = "https://portal.indeci.gob.pe/emergencias/"
 DEPARTAMENTOS_N = {}
@@ -9274,7 +9406,7 @@ DEPARTAMENTOS_N = {}
 def peligro_de(texto):
     """(peligro, texto normalizado) si el texto trata de lluvias, huaicos, inundaciones o deslizamientos; si no, None."""
     t = normalizar(texto or "")
-    if NO_PELIGRO_RE.search(t) or RETROSPECTIVO_RE.search(t):
+    if NO_PELIGRO_RE.search(t) or RETROSPECTIVO_RE.search(t) or COLECTA_FEN.search(t) or RUIDO.search(t):
         return None, t
     for p, rx in PELIGROS_RE.items():
         if rx.search(t):
@@ -9371,7 +9503,7 @@ def _hechos_de_items(fuentes=("Noticias", "X"), horas=72):
         lugares = ubicar(texto)
         if not lugares:
             continue
-        ents = detectar_bancos(texto, es_peru=True) if AFECTA_RE.search(t) else []
+        ents = [e for e in detectar_bancos(texto, es_peru=True) if e not in NO_AFECTA] if AFECTA_RE.search(t) else []
         cert = "Corroborado" if fuente == "Noticias" else "Rumor"
         out.append((idi, fecha, lugares[0]["ubigeo"], peligro, fuente, cert, ", ".join(ents), (texto or "")[:500],
                     url or "", autor or "", lugares[0]["nivel"], "Publicación"))
@@ -9427,7 +9559,7 @@ def fen_x():
         lugares = ubicar(it["texto"]) if peligro else []
         if not lugares:
             continue
-        ents = detectar_bancos(it["texto"], es_peru=True) if AFECTA_RE.search(t) else []
+        ents = [e for e in detectar_bancos(it["texto"], es_peru=True) if e not in NO_AFECTA] if AFECTA_RE.search(t) else []
         filas.append((it["id"], it["fecha"], lugares[0]["ubigeo"], peligro, "X", "Rumor", ", ".join(ents),
                       it["texto"][:500], it["url"], it.get("autor", ""), lugares[0]["nivel"], "Publicación"))
     return f"{len(items)} publicaciones leídas; {_guardar_hechos(filas)} hechos nuevos ubicados"
@@ -9467,7 +9599,7 @@ def fen_noticias():
         fecha = parse_fecha(it.get("fecha"))
         if not fecha or fecha < iso(ahora() - timedelta(days=3)):  # Google News cuela notas viejas en «when:1d»
             continue
-        ents = detectar_bancos(it["texto"], es_peru=True) if AFECTA_RE.search(t) else []
+        ents = [e for e in detectar_bancos(it["texto"], es_peru=True) if e not in NO_AFECTA] if AFECTA_RE.search(t) else []
         filas.append((it["id"][:300], fecha, lugares[0]["ubigeo"], peligro, "Noticias", "Corroborado", ", ".join(ents),
                       it["texto"][:500], it["url"], it.get("autor", ""), lugares[0]["nivel"], "Noticia"))
         ya.add(it["id"])
@@ -9513,8 +9645,12 @@ def fen_hechos(horas=72):
     hechos = []
     for f in filas:
         h = dict(zip(cols, f))
-        if h["fuente"] != "INDECI" and RETROSPECTIVO_RE.search(normalizar(h["texto"] or "")):
-            continue  # guardado antes del filtro de textos que recuerdan eventos pasados
+        tn = normalizar(h["texto"] or "")
+        if h["fuente"] != "INDECI" and (RETROSPECTIVO_RE.search(tn) or COLECTA_FEN.search(tn) or RUIDO.search(tn)):
+            continue  # guardado antes de los filtros de textos que recuerdan eventos pasados o piden donaciones
+        if h["afecta"]:  # guardado con la regla anterior (más laxa)
+            ents = [e.strip() for e in h["afecta"].split(",") if e.strip() not in NO_AFECTA]
+            h["afecta"] = ", ".join(ents) if ents and AFECTA_RE.search(tn) else ""
         z = ZONAS.get(h["ubigeo"]) or {}
         h.update(lugar=z.get("nombre"), departamento=z.get("departamento"), lat=z.get("lat"), lon=z.get("lon"))
         hechos.append(h)
@@ -9770,7 +9906,7 @@ def _estado_fen(v, hechos_prov):
     """Estado del evento según lo que respalda el riesgo: hechos con afectación a entidades > hechos confirmados o
     corroborados > lluvia medida > predicción oficial > solo proyección."""
     comps = v["componentes"]
-    if any(h.get("afecta") for h in hechos_prov) or any(c["nombre"].startswith("Quejas bancarias") and
+    if any(h.get("afecta") and h.get("certeza") != "Rumor" for h in hechos_prov) or any(c["nombre"].startswith("Quejas bancarias") and
                                                         c["intensidad"] >= 50 for c in comps):
         return "Afectación operativa"
     if any(c["nombre"].startswith("Hechos") and c["intensidad"] >= 60 for c in comps):
@@ -9825,7 +9961,7 @@ def evaluar_casos_fen():
         nivel = _nivel_fen(v["riesgo"], estado)
         nombre, texto = _texto_caso_fen(prov, v, estado)
         if not caso:
-            if v["riesgo"] >= cfg["abrir_desde"] or estado == "Afectación operativa":
+            if v["riesgo"] >= cfg["abrir_desde"] or (estado == "Afectación operativa" and v["riesgo"] >= cfg["cerrar_bajo"]):
                 caso = caso_abrir(nombre, "FEN · Riesgo operativo", clave, nivel)
                 with _db_lock, db() as con:
                     con.execute("UPDATE casos SET estado_inc = ? WHERE id = ?", (estado, caso))
@@ -9850,7 +9986,11 @@ def evaluar_casos_fen():
             con.execute("DELETE FROM marcas WHERE clave = ?", (marca,))
             # el nivel sigue al estado actual (sube y baja): la lista de casos no arrastra un «Crítico» de lluvia
             con.execute("UPDATE casos SET nivel_max = ? WHERE id = ? AND COALESCE(nivel_max, '') != ?", (nivel, caso, nivel))
-        if est_prev in ESTADOS_FEN and ESTADOS_FEN.index(estado) > ESTADOS_FEN.index(est_prev):
+        if est_prev == "Afectación operativa" and estado != est_prev:  # el respaldo de la afectación ya no está
+            with _db_lock, db() as con:
+                con.execute("UPDATE casos SET estado_inc = ?, actualizado = ? WHERE id = ?", (estado, iso(ahora()), caso))
+            eventos.append((f"Deja la afectación operativa ({estado})", caso, prov, nombre, nivel, estado, est_prev, v, texto))
+        elif est_prev in ESTADOS_FEN and ESTADOS_FEN.index(estado) > ESTADOS_FEN.index(est_prev):
             with _db_lock, db() as con:
                 con.execute("UPDATE casos SET estado_inc = ?, actualizado = ? WHERE id = ?", (estado, iso(ahora()), caso))
             eventos.append((f"Pasa a {estado}", caso, prov, nombre, nivel, estado, est_prev, v, texto))
