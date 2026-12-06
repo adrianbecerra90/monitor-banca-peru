@@ -4534,16 +4534,24 @@ def caso_cerrar(id_, motivo, fin=None, n=None, usuarios=None, fuentes=None, prim
                      iso(primera) if primera else None, iso(ultima) if ultima else None, nivel_max, iso(ahora()), id_))
 
 
-def casos_lista(estado="", dias=90, entidad=""):
+# Familias de casos en la lista: los operativos (quejas, caídas, ciberseguridad y los FEN con afectación operativa) van
+# aparte de los FEN que solo marcan peligro natural, para que la lluvia no tape los eventos que importan.
+_ES_FEN_PELIGRO = "(c.clave LIKE 'fen|%' AND COALESCE(c.estado_inc, '') != 'Afectación operativa')"
+FAMILIAS_CASO = {"operativos": f"NOT {_ES_FEN_PELIGRO}", "fen": "c.clave LIKE 'fen|%'", "todos": "1"}
+
+
+def casos_lista(estado="", dias=90, entidad="", familia="operativos"):
+    filtro = FAMILIAS_CASO.get(familia, FAMILIAS_CASO["operativos"])
     with _db_lock, db() as con:
         _tabla_casos(con)
         _tabla_notificaciones(con)
         filas = [dict(r) for r in con.execute(
             "SELECT c.*, (SELECT COUNT(*) FROM notificaciones n WHERE n.caso = c.id) AS avisos FROM casos c "
             "WHERE (c.estado = 'abierto' OR c.apertura >= ?) AND (? = '' OR c.estado = ?) AND (? = '' OR c.entidad = ?) "
-            "ORDER BY c.estado = 'abierto' DESC, c.apertura DESC LIMIT 500",
+            f"AND {filtro} ORDER BY c.estado = 'abierto' DESC, c.apertura DESC LIMIT 500",
             (iso(ahora() - timedelta(days=dias)), estado, estado, entidad, entidad))]
-    return {"casos": filas, "gestiones": GESTION_CASO}
+        n_fen = con.execute(f"SELECT COUNT(*) FROM casos c WHERE c.estado = 'abierto' AND {_ES_FEN_PELIGRO}").fetchone()[0]
+    return {"casos": filas, "gestiones": GESTION_CASO, "fen_abiertos": n_fen}
 
 
 def caso_detalle(id_):
@@ -9747,8 +9755,11 @@ def indice_fen(forzar=False):
 
 # ---------------- FEN · F5: casos por provincia y avisos al celular (solo cuando algo cambia) ------------------------
 ESTADOS_FEN = ["Vigilancia", "Aviso", "Ocurriendo", "Confirmado", "Afectación operativa"]
+# Al celular solo va lo que es riesgo operativo: un caso que entra en «Afectación operativa» (entidades afectadas o
+# quejas en la zona) y su cierre. Abrir un caso por riesgo de lluvia, pasar a Ocurriendo/Confirmado o subir de nivel
+# queda en el mapa, en la lista de casos FEN y en el resumen diario (con los cambios de las últimas 24 h).
 CFG_CASOS_FEN = {"activo": True, "abrir_desde": 60, "cerrar_bajo": 35, "cerrar_horas": 48, "max_individuales": 3,
-                 "resumen_hora": 7, "resumen_diario": True}
+                 "resumen_hora": 7, "resumen_diario": True, "avisar_estados": ["Afectación operativa"]}
 
 
 def _cfg_casos_fen():
@@ -9772,11 +9783,11 @@ def _estado_fen(v, hechos_prov):
 
 
 def _nivel_fen(riesgo, estado):
-    if riesgo >= 80 and estado in ("Confirmado", "Afectación operativa"):
-        return "Crítico"
-    if riesgo >= 60:
-        return "Grave"
-    return "Medio" if riesgo >= 35 else "Leve"
+    """Nivel del caso en la escala común de los avisos (la misma de una caída o un pico de quejas): Grave o Crítico
+    solo si hay afectación operativa; el peligro natural solo, por alto que sea, es Medio o Leve."""
+    if estado == "Afectación operativa":
+        return "Crítico" if riesgo >= 80 else "Grave"
+    return "Medio" if riesgo >= 60 else "Leve"
 
 
 def _texto_caso_fen(prov, v, estado):
@@ -9790,9 +9801,14 @@ def _texto_caso_fen(prov, v, estado):
     return f"{z.get('nombre')} ({z.get('departamento')})", "\n".join(lineas)
 
 
+def _tabla_eventos_fen(con):
+    con.execute("CREATE TABLE IF NOT EXISTS fen_eventos (fecha TEXT, provincia TEXT, nombre TEXT, accion TEXT, "
+                "estado TEXT, riesgo REAL, caso TEXT)")
+
+
 def evaluar_casos_fen():
-    """Abre, avanza, sube y cierra los casos FEN por provincia según el índice; avisa solo los cambios. Con más de
-    'max_individuales' cambios en una misma revisión envía un solo resumen (no satura el celular)."""
+    """Abre, avanza y cierra los casos FEN por provincia según el índice. Todos los cambios quedan en fen_eventos (los
+    resume el aviso diario); al celular solo van los que tocan los estados de 'avisar_estados'."""
     cfg = _cfg_casos_fen()
     if not cfg["activo"]:
         raise RutaInactiva("Casos FEN desactivados en la configuración")
@@ -9809,17 +9825,17 @@ def evaluar_casos_fen():
         nivel = _nivel_fen(v["riesgo"], estado)
         nombre, texto = _texto_caso_fen(prov, v, estado)
         if not caso:
-            if v["riesgo"] >= cfg["abrir_desde"]:
+            if v["riesgo"] >= cfg["abrir_desde"] or estado == "Afectación operativa":
                 caso = caso_abrir(nombre, "FEN · Riesgo operativo", clave, nivel)
                 with _db_lock, db() as con:
                     con.execute("UPDATE casos SET estado_inc = ? WHERE id = ?", (estado, caso))
-                eventos.append(("Abre", caso, nombre, nivel, estado, v, texto))
+                eventos.append(("Abre", caso, prov, nombre, nivel, estado, None, v, texto))
             continue
         with _db_lock, db() as con:
-            prev = con.execute("SELECT estado_inc, nivel_max FROM casos WHERE id = ?", (caso,)).fetchone()
-        est_prev, niv_prev = (prev or (None, None))
+            prev = con.execute("SELECT estado_inc FROM casos WHERE id = ?", (caso,)).fetchone()
+        est_prev = prev[0] if prev else None
         marca = f"fen_bajo|{caso}"
-        if v["riesgo"] < cfg["cerrar_bajo"]:
+        if v["riesgo"] < cfg["cerrar_bajo"] and estado != "Afectación operativa":
             with _db_lock, db() as con:
                 con.execute("CREATE TABLE IF NOT EXISTS marcas (clave TEXT PRIMARY KEY, valor TEXT)")
                 r = con.execute("SELECT valor FROM marcas WHERE clave = ?", (marca,)).fetchone()
@@ -9827,23 +9843,30 @@ def evaluar_casos_fen():
                 _guardar_marca(marca, iso(ahora()))
             elif ahora() - datetime.fromisoformat(r[0]) >= timedelta(hours=cfg["cerrar_horas"]):
                 caso_cerrar(caso, f"Riesgo FEN bajo ({v['riesgo']:.0f}) por {cfg['cerrar_horas']} h")
-                eventos.append(("Cierra", caso, nombre, "Informativo", estado, v, texto))
+                eventos.append(("Cierra", caso, prov, nombre, "Informativo", estado, est_prev, v, texto))
             continue
         with _db_lock, db() as con:
             con.execute("CREATE TABLE IF NOT EXISTS marcas (clave TEXT PRIMARY KEY, valor TEXT)")
             con.execute("DELETE FROM marcas WHERE clave = ?", (marca,))
+            # el nivel sigue al estado actual (sube y baja): la lista de casos no arrastra un «Crítico» de lluvia
+            con.execute("UPDATE casos SET nivel_max = ? WHERE id = ? AND COALESCE(nivel_max, '') != ?", (nivel, caso, nivel))
         if est_prev in ESTADOS_FEN and ESTADOS_FEN.index(estado) > ESTADOS_FEN.index(est_prev):
             with _db_lock, db() as con:
                 con.execute("UPDATE casos SET estado_inc = ?, actualizado = ? WHERE id = ?", (estado, iso(ahora()), caso))
-            eventos.append((f"Pasa a {estado}", caso, nombre, nivel, estado, v, texto))
-        elif RANGO_NIVEL.get(nivel, 0) > RANGO_NIVEL.get(niv_prev, 0):
-            eventos.append((f"Sube a {nivel}", caso, nombre, nivel, estado, v, texto))
-        if RANGO_NIVEL.get(nivel, 0) > RANGO_NIVEL.get(niv_prev, 0):
-            with _db_lock, db() as con:
-                con.execute("UPDATE casos SET nivel_max = ?, actualizado = ? WHERE id = ?", (nivel, iso(ahora()), caso))
-    notificar_fen(eventos)
+            eventos.append((f"Pasa a {estado}", caso, prov, nombre, nivel, estado, est_prev, v, texto))
+    if eventos:
+        with _db_lock, db() as con:
+            _tabla_eventos_fen(con)
+            con.executemany("INSERT INTO fen_eventos VALUES (?,?,?,?,?,?,?)",
+                            [(iso(ahora()), e[2], e[3], e[0], e[5], round(e[7]["riesgo"], 1), e[1]) for e in eventos])
+            con.execute("DELETE FROM fen_eventos WHERE fecha < ?", (iso(ahora() - timedelta(days=90)),))
+    avisar = set(cfg.get("avisar_estados") or [])
+    # al celular: entra en un estado a avisar, o se cierra un caso que llegó a uno de ellos
+    al_celular = [e for e in eventos if (e[0] != "Cierra" and e[5] in avisar) or (e[0] == "Cierra" and e[6] in avisar)]
+    notificar_fen(al_celular)
     abiertos = sum(1 for p in d["provincias"] if caso_abierto(f"fen|{p}"))
-    return f"{abiertos} casos FEN abiertos; {len(eventos)} cambios avisados en esta revisión"
+    return (f"{abiertos} casos FEN abiertos; {len(eventos)} cambios en esta revisión, {len(al_celular)} enviados al "
+            "celular (afectación operativa)")
 
 
 def notificar_fen(eventos):
@@ -9852,22 +9875,40 @@ def notificar_fen(eventos):
     url = f"{_url_panel()}#fen"
     cfg = _cfg_casos_fen()
     if len(eventos) <= cfg["max_individuales"]:
-        for accion, caso, nombre, nivel, estado, v, texto in eventos:
+        for accion, caso, _p, nombre, nivel, estado, _ep, v, texto in eventos:
             try:
                 enviar_notificacion(f"FEN · {accion}: {nombre}", texto, url=url, tipo="FEN", nivel=nivel, caso=caso)
             except Exception as e:
                 print(f"  aviso FEN: {e}", flush=True)
         return
-    orden = sorted(eventos, key=lambda e: -e[5]["riesgo"])
-    peor = max((e[3] for e in eventos), key=lambda n: RANGO_NIVEL.get(n, 0))
-    lineas = [f"• {e[2]}: {e[0].lower()} · riesgo {e[5]['riesgo']:.0f} · {e[4]}" for e in orden[:12]]
+    orden = sorted(eventos, key=lambda e: -e[7]["riesgo"])
+    peor = max((e[4] for e in eventos), key=lambda n: RANGO_NIVEL.get(n, 0))
+    lineas = [f"• {e[3]}: {e[0].lower()} · riesgo {e[7]['riesgo']:.0f} · {e[5]}" for e in orden[:12]]
     if len(orden) > 12:
         lineas.append(f"… y {len(orden) - 12} más (ver el mapa)")
     try:
-        enviar_notificacion(f"FEN · {len(eventos)} provincias cambian de riesgo", "\n".join(lineas), url=url,
+        enviar_notificacion(f"FEN · afectación operativa en {len(eventos)} provincias", "\n".join(lineas), url=url,
                             tipo="FEN", nivel=peor)
     except Exception as e:
         print(f"  aviso FEN: {e}", flush=True)
+
+
+def _cambios_fen_24h():
+    """Cambios de los casos FEN en las últimas 24 h, agrupados para el resumen diario."""
+    with _db_lock, db() as con:
+        _tabla_eventos_fen(con)
+        filas = con.execute("SELECT nombre, accion, riesgo FROM fen_eventos WHERE fecha >= ? ORDER BY riesgo DESC",
+                            (iso(ahora() - timedelta(hours=24)),)).fetchall()
+    grupos = {}
+    for nombre, accion, riesgo in filas:
+        grupos.setdefault(accion, []).append(f"{nombre.split(' (')[0]} {riesgo:.0f}")
+    orden = ["Pasa a Afectación operativa", "Pasa a Confirmado", "Abre", "Pasa a Ocurriendo", "Pasa a Aviso", "Cierra"]
+    lineas = []
+    for accion in sorted(grupos, key=lambda a: orden.index(a) if a in orden else 99):
+        xs = list(dict.fromkeys(grupos[accion]))
+        rotulo = {"Abre": "Casos nuevos", "Cierra": "Casos cerrados"}.get(accion, accion)
+        lineas.append(f"• {rotulo} ({len(xs)}): " + ", ".join(xs[:10]) + (f" y {len(xs) - 10} más" if len(xs) > 10 else ""))
+    return lineas
 
 
 def resumen_fen_texto():
@@ -9891,6 +9932,9 @@ def resumen_fen_texto():
     if hechos:
         lineas.append(f"[Hecho] {len(hechos)} hechos en 24 h ({sum(1 for h in hechos if h['certeza'] == 'Confirmado')} "
                       f"confirmados, {sum(1 for h in hechos if h.get('afecta'))} con afectación a entidades)")
+    cambios = _cambios_fen_24h()
+    if cambios:
+        lineas += ["", "Cambios en 24 h (no se avisaron uno a uno; solo la afectación operativa va al celular):"] + cambios
     return "\n".join(lineas)
 
 
@@ -9909,7 +9953,7 @@ def trabajador_casos_fen():
                 _guardar_marca("fen_resumen_dia", ahora_l.date().isoformat())
                 try:
                     enviar_notificacion(f"Resumen FEN · {ahora_l:%d/%m}", resumen_fen_texto(), url=f"{_url_panel()}#fen",
-                                        tipo="Resumen FEN", nivel="Informativo", prioridad="default")
+                                        tipo="Resumen FEN", nivel="Informativo", prioridad="low", etiquetas="cloud_with_rain")
                 except Exception as e:
                     print(f"  resumen FEN: {e}", flush=True)
         time.sleep(1800)
@@ -11244,7 +11288,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(listar_archivo())
         if u.path == "/api/casos":
             return self._send(casos_lista(qs.get("estado", [""])[0], max(1, min(int(qs.get("dias", ["90"])[0]), 3650)),
-                                          qs.get("entidad", [""])[0]))
+                                          qs.get("entidad", [""])[0], qs.get("familia", ["operativos"])[0]))
         if u.path == "/api/caso":
             return self._send(caso_detalle(qs.get("id", [""])[0]))
         if u.path == "/api/caso/exportar":

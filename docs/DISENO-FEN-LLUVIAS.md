@@ -496,3 +496,12 @@ Las quebradas pueden estar en cuatro estados:
   - Probable activación: 0,6, como Predicción · modelo, con peso 0,8;
   - Vigilancia: 0,3, como Predicción · modelo, con peso 0,8.
 - **Mapa:** un triángulo en la desembocadura, con el color de su estado, y una línea punteada hasta la cabecera.
+
+## 19. Avisos al celular: solo afectación operativa (ajuste del 06/12/2026)
+
+Las primeras 34 horas en producción, del 05/12 a las 00:00 al 06/12 a las 13:35 UTC, el FEN generó 29 de los 53 avisos al celular (55 %). Ninguno era de afectación operativa. Todos marcaban peligro natural: casos que se abren por riesgo ≥ 60, el paso a Ocurriendo o a Confirmado, y la subida a Crítico. Además salían como Grave o Crítico, el mismo nivel que una caída de Interbank o Yape, de modo que los avisos operativos quedaban enterrados. Se corrigió así:
+
+- **Celular.** Solo se avisa cuando un caso FEN entra en «Afectación operativa» (un hecho que afecta a entidades o un pico de quejas en la zona) y cuando se cierra un caso que llegó a ese estado. Es configurable con `fen.casos.avisar_estados`.
+- **Nivel.** Grave o Crítico solo con afectación operativa (Crítico con riesgo ≥ 80). El peligro natural solo, sin afectación, queda en Medio (riesgo ≥ 60) o Leve. El nivel del caso sigue al estado actual y puede bajar.
+- **Resumen diario de las 07:00.** Pasa a prioridad baja. Agrega «Cambios en 24 h»: casos nuevos, confirmados y cerrados, que se guardan en la tabla `fen_eventos`. Nada se pierde, solo deja de llegar suelto.
+- **Lista de casos.** Por defecto muestra los «Casos operativos»: quejas, caídas, ciberseguridad y FEN con afectación. Los FEN de lluvia se ven con el filtro «FEN · lluvias», y la insignia de la pestaña cuenta solo los operativos.

@@ -295,7 +295,9 @@ body.lector .solo-admin,body.lector #fuentes button,body.lector .hist-card{displ
     <h2>📁 Casos <span class="sub" id="casos-n" style="font-weight:400;text-transform:none;letter-spacing:0"></span></h2>
     <div class="sub" style="margin-bottom:8px">Cada evento es un caso con número; todos sus avisos quedan vinculados. Los de quejas se cierran solos (sin quejas nuevas o con el comunicado de la entidad); los de ciberseguridad siguen abiertos hasta que los cierres o pasan 30 días sin novedades (se cierran solos, sin aviso, y se reabren si llega una alerta nueva).</div>
     <div class="casos-f" id="casos-f"><button data-e="abierto" class="on">Abiertos</button><button data-e="cerrado">Cerrados</button><button data-e="">Todos</button>
+      <select id="casos-fam" aria-label="Tipo de caso"><option value="operativos" selected>Casos operativos</option><option value="fen">FEN · lluvias</option><option value="todos">Todos los tipos</option></select>
       <select id="casos-ent" aria-label="Entidad"><option value="">Todas las entidades</option></select>
+      <span class="sub" id="casos-fen-n"></span>
       <select id="casos-dias" aria-label="Periodo"><option value="30">Últimos 30 días</option><option value="90" selected>Últimos 90 días</option><option value="365">Último año</option></select></div>
     <div id="casos-lista" class="sub">Cargando…</div>
   </div>
@@ -1632,10 +1634,12 @@ $('#rep-cerrar').onclick=$('#rep-cancelar').onclick=()=>$('#rep').classList.remo
 // Casos: cada evento con número; sus avisos quedan vinculados (trazabilidad). Ficha con línea de tiempo y gestión.
 let CASOS_E='abierto',CASOS_G={};
 const fh=f=>f?new Date(f).toLocaleString('es-PE',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false,timeZone:'America/Lima'}):'';
-async function cargarCasos(){const p=new URLSearchParams({estado:CASOS_E,dias:$('#casos-dias').value,entidad:$('#casos-ent').value});
+async function cargarCasos(){const fam=$('#casos-fam').value,p=new URLSearchParams({estado:CASOS_E,dias:$('#casos-dias').value,entidad:$('#casos-ent').value,familia:fam});
   let d;try{d=await fetch('/api/casos?'+p).then(r=>r.json())}catch(e){return}
   CASOS_G=d.gestiones||{};const c=d.casos||[];
-  const ab=c.filter(x=>x.estado==='abierto').length,b=$('#vista-casos-n');if(CASOS_E==='abierto'){b.textContent=ab;b.hidden=!ab}
+  // la insignia de la pestaña cuenta solo los casos operativos abiertos; los FEN de peligro natural se ven aparte
+  const ab=c.filter(x=>x.estado==='abierto').length,b=$('#vista-casos-n');if(CASOS_E==='abierto'&&fam==='operativos'){b.textContent=ab;b.hidden=!ab}
+  $('#casos-fen-n').textContent=fam==='operativos'&&d.fen_abiertos?`+ ${d.fen_abiertos} casos FEN de lluvia abiertos (sin afectación operativa)`:'';
   const s=$('#casos-ent');if(s.options.length<2)(ESTADO?.bancos||[]).forEach(x=>s.add(new Option(x,x)));
   $('#casos-n').textContent=c.length?`· ${c.length}`:'';
   if(!c.length){$('#casos-lista').innerHTML='<div class="sub">No hay casos con estos filtros.</div>';return}
@@ -1644,7 +1648,7 @@ async function cargarCasos(){const p=new URLSearchParams({estado:CASOS_E,dias:$(
     <td>${fh(x.primera||x.apertura)}</td><td class="est-${x.estado}">${x.estado==='abierto'?'Abierto':'Cerrado'}${x.cierre?`<br><span class="sub">${fh(x.cierre)}</span>`:''}</td>
     <td>${esc(CASOS_G[x.gestion||'']||'')}</td><td>${x.avisos}</td></tr>`).join('')}</tbody></table>`}
 $('#casos-f').onclick=e=>{const b=e.target.closest('button');if(!b)return;CASOS_E=b.dataset.e;$('#casos-f').querySelectorAll('button').forEach(x=>x.classList.toggle('on',x===b));cargarCasos()};
-$('#casos-ent').onchange=$('#casos-dias').onchange=cargarCasos;
+$('#casos-ent').onchange=$('#casos-dias').onchange=$('#casos-fam').onchange=cargarCasos;
 $('#casos-lista').onclick=e=>{const f=e.target.closest('tr.fila');if(f)abrirCaso(f.dataset.caso)};
 let CASO=null;
 async function abrirCaso(id){$('#caso').classList.add('on');$('#caso-cuerpo').innerHTML='Cargando…';$('#caso-msg').textContent='';
