@@ -10144,11 +10144,8 @@ def _cambios_fen_24h():
 
 def resumen_fen_texto():
     ev = eventos_capitales()
-    cab = ["Eventos en capitales de región (24 h):"] + [
-        f"• {e['peligro']} en {e['ciudad']} ({e['departamento']}) · {e['nivel']} · "
-        f"{len(e['indeci'])} reporte(s) INDECI, {len(e['noticias'])} nota(s) de prensa"
-        + (f", lluvia medida {e['lluvia'][0].lower()}" if e['lluvia'][0] in ('Fuerte', 'Extrema') else "")
-        for e in ev.values()] + [""] if ev else []
+    cab = ["En capitales de región (24 h):"] + [
+        f"• {e['ciudad']} ({e['departamento']}): {_frase_evento(e)}" for e in ev.values()] + [""] if ev else []
     return "\n".join(cab) + "\n" + _resumen_fen_contexto()
 
 
@@ -10250,6 +10247,8 @@ def eventos_capitales(horas=24):
         if not _es_capital((h["ubigeo"] or "")[:4]):
             continue
         prov = _provincia_del_hecho(h)
+        m = re.search(r"distrito de (.+?)\s*[–-]", h["texto"] or "", re.I) if h["fuente"] == "INDECI" else None
+        h = {**h, "lugar": m.group(1).strip().title() if m else None}
         if not prov or not _es_capital(prov):
             continue  # «Piura» como región, o un distrito de otra provincia, no ubica el evento en la ciudad
         t = normalizar(h["texto"] or "")
@@ -10276,6 +10275,20 @@ def eventos_capitales(horas=24):
     return out
 
 
+def _frase_evento(e):
+    """Lo que pasa, en concreto: «está lloviendo fuerte en Chaupimarca», «cayó un huaico en …», «hay inundaciones en …»."""
+    todos = e["indeci"] + e["noticias"]
+    ultimo = max(datetime.fromisoformat(h["fecha"]) for h in todos)
+    reciente = ahora() - ultimo < timedelta(hours=6)
+    lugares = list(dict.fromkeys(h["lugar"] for h in e["indeci"] if h.get("lugar"))) or [e["ciudad"]]
+    donde = " y ".join([", ".join(lugares[:-1]), lugares[-1]] if len(lugares) > 1 else lugares)
+    if e["peligro"] == "Lluvia torrencial":
+        return f"está lloviendo fuerte en {donde}" if reciente else f"llovió fuerte en {donde}"
+    if e["peligro"] == "Huaico":
+        return f"cayó un huaico en {donde}"
+    return f"hay inundaciones en {donde}" if reciente else f"hubo inundaciones en {donde}"
+
+
 def avisar_eventos_capitales():
     """Un aviso por capital de región cada 24 h con todos sus peligros (no uno por peligro ni por reporte)."""
     if not _hay_canal_aviso():
@@ -10291,22 +10304,29 @@ def avisar_eventos_capitales():
             r = con.execute("SELECT valor FROM marcas WHERE clave = ?", (marca,)).fetchone()
         if r and ahora() - datetime.fromisoformat(r[0]) < timedelta(hours=24):
             continue
-        lineas, vistos = [], set()
-        for e in es:
+        orden = {"Lluvia torrencial": 0, "Inundación": 1, "Huaico": 2}
+        es = sorted(es, key=lambda e: orden.get(e["peligro"], 9))
+        frases = [_frase_evento(e) for e in es]
+        titulo = f"{es[0]['ciudad']}: " + "; ".join(frases)
+        lineas = []
+        for e, fr in zip(es, frases):
+            lineas.append(fr[0].upper() + fr[1:] + ".")
             for h in e["indeci"][:2]:
-                lineas.append(f"[INDECI] {re.sub(r'\\s+', ' ', h['texto'])[:180]}")
-            for h in e["noticias"][:2]:
-                lineas.append(f"[Prensa] {re.sub(r'\\s+', ' ', h['texto'])[:160]}")
-        lineas = [x for x in lineas if not (x in vistos or vistos.add(x))]
+                hora = datetime.fromisoformat(h["fecha"]).astimezone(LIMA)
+                lineas.append(f"  · INDECI {hora:%d/%m %H:%M}: {h.get('lugar') or e['ciudad']}")
+            medios = list(dict.fromkeys((re.search(r"\s-\s([^-]+)$", h["texto"] or "") or [None, None])[1]
+                                        for h in e["noticias"]))
+            medios = [m.strip() for m in medios if m]
+            if medios:
+                tit = re.sub(r"\s+-\s+[^-]+$", "", re.sub(r"\s+", " ", e["noticias"][0]["texto"]))[:140]
+                lineas.append(f"  · Prensa ({', '.join(medios[:3])}): {tit}")
         ll = es[0]["lluvia"]
         if ll[0] in ("Fuerte", "Extrema"):
-            lineas.append(f"[Medido] Lluvia {ll[0].lower()}: {ll[1]}")
-        peligros = " y ".join(dict.fromkeys(e["peligro"].lower() for e in es))
+            lineas.append(f"Lluvia medida: {ll[1]}.")
         nivel = "Crítico" if any(e["nivel"] == "Crítico" for e in es) else "Grave"
         try:
-            enviar_notificacion(f"FEN · {peligros[0].upper() + peligros[1:]} en {es[0]['ciudad']} "
-                                f"(capital de {es[0]['departamento']})", "\n".join(lineas[:6]),
-                                url=f"{_url_panel()}#fen", tipo="FEN", nivel=nivel, etiquetas="cloud_with_rain")
+            enviar_notificacion(f"FEN · {titulo}", "\n".join(lineas[:10]), url=f"{_url_panel()}#fen", tipo="FEN",
+                                nivel=nivel, etiquetas="cloud_with_rain")
             _guardar_marca(marca, iso(ahora()))
             enviados += 1
         except Exception as ex:
