@@ -3885,7 +3885,7 @@ NIVELES = {"Crítico": ("🔴", "urgent", "Attention"), "Grave": ("🟠", "high"
            "Medio": ("🟡", "default", "Warning"), "Leve": ("🟢", "low", "Good"), "Informativo": ("🔵", "low", "Accent")}
 TIPOS_AVISO = {"FEN": "fen", "Resumen FEN": "resumen-fen", "Queja grave": "queja-grave", "Queja crítica": "queja-critica", "Pico de quejas": "pico-de-quejas", "Pico de menciones críticas": "pico-de-menciones-criticas",
                "Pico por hora": "pico-por-hora", "Pico de críticas": "pico-de-criticas", "Cierre de evento": "cierre-de-evento", "Mantenimiento": "mantenimiento", "Interrupción": "interrupcion", "Resumen de avisos": "resumen-de-avisos",
-               "Ciberseguridad": "ciberseguridad", "Pausa": "pausa", "Reporte": "reporte", "Prueba": "prueba"}
+               "Ciberseguridad": "ciberseguridad", "Fuente caída": "fuente-caida", "Pausa": "pausa", "Reporte": "reporte", "Prueba": "prueba"}
 
 
 URL_PANEL = "https://136-114-162-86.sslip.io/"
@@ -6176,8 +6176,61 @@ def trabajador_reportes():
         time.sleep(60)
 
 
+# Fuentes sin las que el monitor queda ciego: (nombre, cómo se mide la última llegada de datos, umbral en minutos de
+# día, umbral de noche 00-06 Lima, qué se deja de ver). Se mide con datos guardados, no con «la ruta respondió»: una
+# ruta puede responder vacía días enteros (así pasó con Nitter en dic. 2026 y nadie se enteró).
+FUENTES_CRITICAS = [
+    ("X · quejas e interrupciones", "SELECT MAX(capturado) FROM items WHERE fuente = 'X'", 90, 240,
+     "quejas de clientes, caídas de canales y comunicados de los bancos"),
+    ("X · cuentas referentes de ciberseguridad", "SELECT valor FROM marcas WHERE clave = 'referentes_ultima_lectura'",
+     120, 240, "alertas de filtraciones, ransomware y ataques al sistema financiero"),
+    ("Noticias", "SELECT MAX(capturado) FROM items WHERE fuente = 'Noticias'", 240, 480, "notas de prensa"),
+    ("INDECI (FEN)", "SELECT MAX(fecha) FROM hechos_fen WHERE fuente = 'INDECI'", 720, 720,
+     "reportes de emergencias por lluvias, huaicos e inundaciones"),
+]
+_ARRANQUE = datetime.now(timezone.utc)
+
+
+def vigilar_fuentes():
+    """Avisa una vez cuando una fuente crítica deja de traer datos más allá de su umbral, y otra cuando vuelve."""
+    if not _hay_canal_aviso():
+        return
+    noche = ahora().astimezone(LIMA).hour < 6
+    for nombre, sql, dia, de_noche, que in FUENTES_CRITICAS:
+        with _db_lock, db() as con:
+            con.execute("CREATE TABLE IF NOT EXISTS marcas (clave TEXT PRIMARY KEY, valor TEXT)")
+            try:
+                r = con.execute(sql).fetchone()
+            except sqlite3.OperationalError:
+                continue
+            caida = con.execute("SELECT valor FROM marcas WHERE clave = ?", (f"fuente_caida|{nombre}",)).fetchone()
+        ultima = datetime.fromisoformat(r[0]) if r and r[0] else None
+        umbral = timedelta(minutes=de_noche if noche else dia)
+        # tras un reinicio, la fuente tiene su umbral completo para volver antes de darla por caída
+        sin_datos = ahora() - max(ultima or _ARRANQUE, _ARRANQUE)
+        if sin_datos > umbral and not caida:
+            desde = f"desde las {ultima.astimezone(LIMA):%H:%M del %d/%m}" if ultima else "desde el arranque"
+            enviar_notificacion(f"Fuente caída · {nombre}",
+                                f"Sin datos nuevos {desde} ({int((ahora() - (ultima or _ARRANQUE)).total_seconds() // 3600)} h "
+                                f"{int((ahora() - (ultima or _ARRANQUE)).total_seconds() // 60 % 60)} min).\n"
+                                f"Mientras tanto no se ven: {que}.\nRevisa Estado de fuentes en el panel.",
+                                url=f"{_url_panel()}#estado", tipo="Fuente caída", nivel="Grave", etiquetas="warning")
+            _guardar_marca(f"fuente_caida|{nombre}", iso(ahora()))
+        elif caida and ultima and ultima > datetime.fromisoformat(caida[0]):
+            enviar_notificacion(f"Fuente recuperada · {nombre}",
+                                f"Vuelve a traer datos (último a las {ultima.astimezone(LIMA):%H:%M}).",
+                                url=f"{_url_panel()}#estado", tipo="Fuente caída", nivel="Informativo",
+                                prioridad="low", etiquetas="white_check_mark")
+            with _db_lock, db() as con:
+                con.execute("DELETE FROM marcas WHERE clave = ?", (f"fuente_caida|{nombre}",))
+
+
 def trabajador_notificaciones():
     while True:
+        try:
+            vigilar_fuentes()
+        except Exception as e:
+            print(f"  Vigía de fuentes: {type(e).__name__}: {e}", flush=True)
         try:
             revisar_umbral_notificar()
         except Exception as e:
@@ -6378,6 +6431,9 @@ def revisar_referentes_x():
                 nuevas.append({**p, **ev})
         if por_rsshub is None:
             time.sleep(2)
+    if (por_rsshub is not None and sum(len(v) for v in por_rsshub.values())) or \
+            (por_rsshub is None and len(errores) < len(handles)):
+        _guardar_marca("referentes_ultima_lectura", iso(ahora()))
     nuevas += _ciber_desde_busqueda(cfg)
     para_avisar = _registrar_alertas(nuevas, al_panel=True)
     _avisar_ciber(para_avisar, cfg)
