@@ -4044,9 +4044,18 @@ def enviar_notificacion(titulo, mensaje, prioridad="high", etiquetas="rotating_l
         correo_ntfy = os.environ.get("NOTIFY_EMAIL", "").strip()
         if re.fullmatch(r"[^@\s,]+@[^@\s,]+\.[a-z]{2,}", correo_ntfy, re.I) and _va_a_correo(tipo, nivel, titulo):
             h["Email"] = correo_ntfy
+        cuerpo_ntfy = (((etiqueta_txt + "\n") if etiqueta_txt else "").encode("utf-8")
+                       + re.sub(r"\*\*?([^*\n]+)\*\*?", r"\1", mensaje).encode("utf-8"))
         try:
-            http_get(f"{servidor}/{tema}", h, data=((etiqueta_txt + "\n") if etiqueta_txt else "").encode("utf-8")
-                     + re.sub(r"\*\*?([^*\n]+)\*\*?", r"\1", mensaje).encode("utf-8"), timeout=30)
+            try:
+                http_get(f"{servidor}/{tema}", h, data=cuerpo_ntfy, timeout=30)
+            except urllib.error.HTTPError as e:
+                if "Email" not in h or e.code != 400:
+                    raise
+                # ntfy rechazó la copia por correo (p. ej. exige cuenta): el aviso al celular sale igual
+                errores.append(f"correo vía ntfy: {_error_http(e)}")
+                h.pop("Email")
+                http_get(f"{servidor}/{tema}", h, data=cuerpo_ntfy, timeout=30)
             enviados += 1
             _log_aviso("ntfy" + (" + correo" if "Email" in h else ""), titulo, True)
         except Exception as e:
