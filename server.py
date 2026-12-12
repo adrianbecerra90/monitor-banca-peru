@@ -3831,9 +3831,51 @@ def _incidente_pendiente(red):
 _NOTIF = {"ultima": {}}
 
 
+# Correo (SMTP, p. ej. Gmail con contraseña de aplicación): solo los avisos que exigen actuar ya. Variables:
+# MAIL_USER (cuenta que envía), MAIL_PASSWORD (contraseña de aplicación), MAIL_TO (destinatarios, separados por coma),
+# opcionales MAIL_SMTP_HOST (smtp.gmail.com) y MAIL_SMTP_PORT (465). config.json → correo.todos = true para enviar todo.
+def _hay_correo():
+    return all(os.environ.get(k, "").strip() for k in ("MAIL_USER", "MAIL_PASSWORD", "MAIL_TO"))
+
+
+def _va_a_correo(tipo, nivel, titulo):
+    if CONFIG.get("correo", {}).get("todos"):
+        return True
+    t = titulo or ""
+    return (tipo == "Prueba"
+            or (tipo == "Interrupción" and (nivel == "Crítico" or "Confirmado" in t))
+            or (tipo == "Ciberseguridad" and ("Corroborado" in t or "Confirmado" in t))
+            or (tipo == "FEN" and t.startswith("FEN · ") and "[CASO-" not in t)
+            or (tipo == "Fuente caída" and t.startswith("Fuente caída")))
+
+
+def enviar_correo(titulo, nivel, etiqueta_txt, mensaje, url=None):
+    import smtplib
+    import ssl
+    from email.message import EmailMessage
+    m = EmailMessage()
+    m["Subject"] = (f"[{nivel.upper()}] " if nivel else "") + titulo
+    m["From"] = f"Monitor de banca <{os.environ['MAIL_USER'].strip()}>"
+    m["To"] = ", ".join(x.strip() for x in os.environ["MAIL_TO"].split(",") if x.strip())
+    cuerpo = re.sub(r"\*\*?([^*\n]+)\*\*?", r"\1", mensaje)
+    m.set_content(((etiqueta_txt + "\n\n") if etiqueta_txt else "") + cuerpo)  # el pie ya trae el enlace al panel
+    host = os.environ.get("MAIL_SMTP_HOST", "smtp.gmail.com").strip()
+    puerto = int(os.environ.get("MAIL_SMTP_PORT", "465") or 465)
+    ctx = ssl.create_default_context()
+    if puerto == 465:
+        with smtplib.SMTP_SSL(host, puerto, context=ctx, timeout=20) as srv:
+            srv.login(os.environ["MAIL_USER"].strip(), os.environ["MAIL_PASSWORD"].strip())
+            srv.send_message(m)
+    else:
+        with smtplib.SMTP(host, puerto, timeout=20) as srv:
+            srv.starttls(context=ctx)
+            srv.login(os.environ["MAIL_USER"].strip(), os.environ["MAIL_PASSWORD"].strip())
+            srv.send_message(m)
+
+
 def _hay_canal_aviso():
-    """Hay a dónde avisar: ntfy (celular)."""
-    return bool(re.fullmatch(r"[A-Za-z0-9_-]{12,64}", os.environ.get("NOTIFY_NTFY_TOPIC", "").strip()))
+    """Hay a dónde avisar: ntfy (celular) o correo."""
+    return bool(re.fullmatch(r"[A-Za-z0-9_-]{12,64}", os.environ.get("NOTIFY_NTFY_TOPIC", "").strip())) or _hay_correo()
 
 
 _AVISOS_LOG = []  # últimos intentos de aviso (canal, resultado, error), sin datos secretos
@@ -4007,6 +4049,14 @@ def enviar_notificacion(titulo, mensaje, prioridad="high", etiquetas="rotating_l
             _log_aviso("ntfy", titulo, False, _error_http(e))
     elif tema:
         _log_aviso("ntfy", titulo, False, "NOTIFY_NTFY_TOPIC no válido (12 a 64 letras, números, - o _)")
+    if _hay_correo() and _va_a_correo(tipo, nivel, titulo):
+        try:
+            enviar_correo(titulo, nivel, etiqueta_txt, mensaje, url)
+            enviados += 1
+            _log_aviso("correo", titulo, True)
+        except Exception as e:
+            errores.append(f"correo: {type(e).__name__}: {str(e)[:120]}")
+            _log_aviso("correo", titulo, False, f"{type(e).__name__}: {str(e)[:120]}")
     _registrar_notificacion(titulo, mensaje, tipo, nivel, enviados, errores, caso)
     if enviados and caso and huella is not None:
         _guardar_huella(caso, {**huella, "nivel": nivel})
