@@ -350,7 +350,7 @@ CREATE INDEX idx_hechos ON hechos_fen (ubigeo, fecha);
   - mensajes cortos en lenguaje simple, sin códigos HTTP;
   - fechas de renovación visibles en todo lo que tenga cupo;
   - nada se rotula como "cerrado" por fallar.
-- **Lugar del proyecto:** `~/Desktop/Laboral/monitor-quejas-bancarias`.
+- **Lugar del proyecto:** `~/Library/CloudStorage/GoogleDrive-cabe990@gmail.com/Mi unidad/Trabajo/Proyectos/monitor-quejas-bancarias` (antes en ~/Desktop/Laboral).
 
 ---
 
@@ -517,3 +517,24 @@ El 06/12 se abrieron dos casos con «afectación operativa» en Ica y en Acobamb
   - No se declara con un hecho de certeza «Rumor».
   - Solo abre un caso si el riesgo de la provincia es ≥ 35.
   - Si deja de sostenerse, el caso baja de estado sin avisar.
+
+## 21. Al celular, solo los eventos críticos en capitales de región (ajuste del 12/12/2026)
+
+Al celular solo llega un evento que **ya ocurrió**: lluvia torrencial, huaico o inundación en una **capital de región**. Se cuenta como capital la provincia capital del departamento (código DD01) y además Huaura, por Huacho.
+
+**Evidencia mínima en 24 h:**
+- un reporte de INDECI cuyo distrito pertenece a esa provincia;
+- dos notas de prensa distintas que solo nombran lugares de esa provincia;
+- una nota de prensa más lluvia medida Fuerte o Extrema en la provincia. Esta vía no vale para un huaico.
+
+**Qué no cuenta:**
+- las publicaciones de X por sí solas;
+- los textos de pronóstico, riesgo, guía o prevención.
+
+**Envío:**
+- un aviso por ciudad cada 24 h, con todos sus peligros;
+- el nivel es Crítico si hay un reporte de INDECI y la lluvia medida es Extrema; si no, Grave.
+
+**Resumen diario:** solo sale si hubo algún evento de este tipo.
+
+**Casos FEN por provincia:** siguen en el mapa y en la lista de casos. Solo la afectación operativa en una capital va al celular.

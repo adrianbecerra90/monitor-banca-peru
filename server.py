@@ -10092,7 +10092,8 @@ def evaluar_casos_fen():
             con.execute("DELETE FROM fen_eventos WHERE fecha < ?", (iso(ahora() - timedelta(days=90)),))
     avisar = set(cfg.get("avisar_estados") or [])
     # al celular: entra en un estado a avisar, o se cierra un caso que llegó a uno de ellos
-    al_celular = [e for e in eventos if (e[0] != "Cierra" and e[5] in avisar) or (e[0] == "Cierra" and e[6] in avisar)]
+    al_celular = [e for e in eventos if ((e[0] != "Cierra" and e[5] in avisar) or (e[0] == "Cierra" and e[6] in avisar))
+                  and _es_capital(e[2])]  # solo capitales de región (lo demás queda en el mapa y en los casos)
     notificar_fen(al_celular)
     abiertos = sum(1 for p in d["provincias"] if caso_abierto(f"fen|{p}"))
     return (f"{abiertos} casos FEN abiertos; {len(eventos)} cambios en esta revisión, {len(al_celular)} enviados al "
@@ -10142,6 +10143,16 @@ def _cambios_fen_24h():
 
 
 def resumen_fen_texto():
+    ev = eventos_capitales()
+    cab = ["Eventos en capitales de región (24 h):"] + [
+        f"• {e['peligro']} en {e['ciudad']} ({e['departamento']}) · {e['nivel']} · "
+        f"{len(e['indeci'])} reporte(s) INDECI, {len(e['noticias'])} nota(s) de prensa"
+        + (f", lluvia medida {e['lluvia'][0].lower()}" if e['lluvia'][0] in ('Fuerte', 'Extrema') else "")
+        for e in ev.values()] + [""] if ev else []
+    return "\n".join(cab) + "\n" + _resumen_fen_contexto()
+
+
+def _resumen_fen_contexto():
     d, proy, pred = indice_fen(), fen_resumen(), fen_prediccion()
     from collections import Counter
     cl = Counter(v["clase"] for v in d["provincias"].values())
@@ -10173,9 +10184,11 @@ def trabajador_casos_fen():
     time.sleep(420)
     while True:
         _tarea_con_limite("FEN", "Casos y avisos FEN", evaluar_casos_fen, 300)
+        _tarea_con_limite("FEN", "Eventos en capitales de región", avisar_eventos_capitales, 120)
         cfg = _cfg_casos_fen()
         ahora_l = ahora().astimezone(LIMA)
-        if cfg["resumen_diario"] and ahora_l.hour >= cfg["resumen_hora"] and _hay_canal_aviso():
+        # el resumen diario solo sale si hubo eventos en capitales de región en las últimas 24 h
+        if cfg["resumen_diario"] and ahora_l.hour >= cfg["resumen_hora"] and _hay_canal_aviso() and eventos_capitales():
             with _db_lock, db() as con:
                 con.execute("CREATE TABLE IF NOT EXISTS marcas (clave TEXT PRIMARY KEY, valor TEXT)")
                 r = con.execute("SELECT valor FROM marcas WHERE clave = 'fen_resumen_dia'").fetchone()
@@ -10187,6 +10200,118 @@ def trabajador_casos_fen():
                 except Exception as e:
                     print(f"  resumen FEN: {e}", flush=True)
         time.sleep(1800)
+
+
+# ---------------- FEN · Eventos críticos en capitales de región (lo único del FEN que va al celular) ----------------
+# Capital de región = provincia capital del departamento (código DD01) + Huaura (Huacho, capital de Lima región).
+# Un evento cuenta solo si ya ocurrió (no pronósticos, riesgos ni guías) y tiene evidencia sólida en 24 h:
+#   un reporte de INDECI, o dos noticias distintas, o una noticia y lluvia medida Fuerte/Extrema en la provincia.
+# Las publicaciones de X no bastan (ruido: bromas, política, «Lima va a quedar inundada»).
+CAPITALES_EXTRA = {"1508"}
+EVENTO_FEN_RE = re.compile(r"inund(o|aron|ada|adas|ado|ados)\b|desbord(o|aron|e del)|aniego|lluvias? torrencial|"
+                           r"huaic\w* (arras|sepult|afect|dej|cay|ingres|bloque|destru|golpe)|(cayo|cayeron|se registro|"
+                           r"se registraron) .{0,30}(huaic|lluvia)|viviendas (afectadas|inundadas|colapsadas)|damnificad|"
+                           r"desaparecid|evacu|rescat|colaps|calles (inundadas|anegadas)|emergencia por (lluvias|huaic|inund)")
+NO_EVENTO_FEN_RE = re.compile(r"\b(prev(e|en)|podria|podrian|pronostic|se espera|riesgo de|en riesgo|vulnerable|"
+                              r"simulacro|guia|tu seguro|preparat|prevencion|como actuar|recomendaciones)\b")
+PELIGROS_CRITICOS = {"huaico": "Huaico", "inundacion": "Inundación", "lluvia": "Lluvia torrencial"}
+
+
+def _es_capital(prov):
+    return prov[2:4] == "01" or prov in CAPITALES_EXTRA
+
+
+def _provincia_del_hecho(h):
+    """Provincia donde ocurrió el hecho, con más rigor que la ubicación guardada: INDECI nombra el distrito
+    («… EN EL DISTRITO DE MARCAVELICA – PIURA» es Sullana, no Piura); en la prensa, el texto debe nombrar lugares de
+    una sola provincia (no «Piura: … huaico en Ayabaca»). None si no se puede ubicar con certeza."""
+    t = normalizar(h["texto"] or "")
+    if h["fuente"] == "INDECI":
+        m = re.search(r"distrito de ([a-z ]+?)\s*[–-]\s*([a-z ]+?)(?:\s*$|\s*[/(,.])", t)
+        if not m:
+            return None
+        dist, dep = m.group(1).strip(), m.group(2).strip()
+        cands = [u for u, z in ZONAS.items() if z["nivel"] == "dist" and normalizar(z["nombre"]) == dist
+                 and normalizar(z.get("departamento") or "") == dep]
+        return cands[0][:4] if len(cands) == 1 else None
+    provs = {l["ubigeo"][:4] for l in ubicar(h["texto"] or "") if l["nivel"] in ("dist", "prov")}
+    return provs.pop() if len(provs) == 1 else None
+
+
+def eventos_capitales(horas=24):
+    """{(provincia, peligro): {...}} con los eventos que ya ocurrieron en capitales de región y su evidencia."""
+    with _db_lock, db() as con:
+        _tabla_lluvia(con)
+        lluvia = {r[0]: (r[1], r[2]) for r in con.execute("SELECT ubigeo, clase, motivo FROM lluvia_ahora")}
+    grupos = {}
+    for h in fen_hechos(horas)["hechos"]:
+        if h["fuente"] not in ("INDECI", "Noticias") or h["peligro"] not in PELIGROS_CRITICOS:
+            continue  # X solo no basta
+        if not _es_capital((h["ubigeo"] or "")[:4]):
+            continue
+        prov = _provincia_del_hecho(h)
+        if not prov or not _es_capital(prov):
+            continue  # «Piura» como región, o un distrito de otra provincia, no ubica el evento en la ciudad
+        t = normalizar(h["texto"] or "")
+        if h["fuente"] == "Noticias" and (not EVENTO_FEN_RE.search(t) or (NO_EVENTO_FEN_RE.search(t) and
+                                                                           not re.search(r"dej(o|aron)|afect", t))):
+            continue
+        if h["peligro"] == "lluvia" and not re.search(r"torrencial|intensas?|diluvio|aguacero", t):
+            continue
+        g = grupos.setdefault((prov, h["peligro"]), {"indeci": [], "noticias": []})
+        g["indeci" if h["fuente"] == "INDECI" else "noticias"].append(h)
+    out = {}
+    for (prov, peligro), g in grupos.items():
+        clase, motivo = lluvia.get(prov, ("Normal", ""))
+        medida = clase in ("Fuerte", "Extrema")
+        titulares = {re.sub(r"\s+-\s+[^-]+$", "", x["texto"] or "")[:80].lower() for x in g["noticias"]}
+        # la lluvia medida respalda una inundación o lluvia torrencial, no un huaico
+        if not (g["indeci"] or len(titulares) >= 2 or (titulares and medida and peligro != "huaico")):
+            continue
+        z = ZONAS.get(prov, {})
+        out[(prov, peligro)] = {"provincia": prov, "ciudad": z.get("nombre"), "departamento": z.get("departamento"),
+                                "peligro": PELIGROS_CRITICOS[peligro], "indeci": g["indeci"], "noticias": g["noticias"],
+                                "lluvia": (clase, motivo),
+                                "nivel": "Crítico" if g["indeci"] and clase == "Extrema" else "Grave"}
+    return out
+
+
+def avisar_eventos_capitales():
+    """Un aviso por capital de región cada 24 h con todos sus peligros (no uno por peligro ni por reporte)."""
+    if not _hay_canal_aviso():
+        return "sin canal de aviso"
+    por_ciudad = {}
+    for (prov, _), e in eventos_capitales().items():
+        por_ciudad.setdefault(prov, []).append(e)
+    enviados = 0
+    for prov, es in sorted(por_ciudad.items(), key=lambda kv: all(e["nivel"] != "Crítico" for e in kv[1])):
+        marca = f"fen_capital|{prov}"
+        with _db_lock, db() as con:
+            con.execute("CREATE TABLE IF NOT EXISTS marcas (clave TEXT PRIMARY KEY, valor TEXT)")
+            r = con.execute("SELECT valor FROM marcas WHERE clave = ?", (marca,)).fetchone()
+        if r and ahora() - datetime.fromisoformat(r[0]) < timedelta(hours=24):
+            continue
+        lineas, vistos = [], set()
+        for e in es:
+            for h in e["indeci"][:2]:
+                lineas.append(f"[INDECI] {re.sub(r'\\s+', ' ', h['texto'])[:180]}")
+            for h in e["noticias"][:2]:
+                lineas.append(f"[Prensa] {re.sub(r'\\s+', ' ', h['texto'])[:160]}")
+        lineas = [x for x in lineas if not (x in vistos or vistos.add(x))]
+        ll = es[0]["lluvia"]
+        if ll[0] in ("Fuerte", "Extrema"):
+            lineas.append(f"[Medido] Lluvia {ll[0].lower()}: {ll[1]}")
+        peligros = " y ".join(dict.fromkeys(e["peligro"].lower() for e in es))
+        nivel = "Crítico" if any(e["nivel"] == "Crítico" for e in es) else "Grave"
+        try:
+            enviar_notificacion(f"FEN · {peligros[0].upper() + peligros[1:]} en {es[0]['ciudad']} "
+                                f"(capital de {es[0]['departamento']})", "\n".join(lineas[:6]),
+                                url=f"{_url_panel()}#fen", tipo="FEN", nivel=nivel, etiquetas="cloud_with_rain")
+            _guardar_marca(marca, iso(ahora()))
+            enviados += 1
+        except Exception as ex:
+            print(f"  aviso FEN capital: {ex}", flush=True)
+    return f"{len(por_ciudad)} capitales de región con eventos; {enviados} avisos nuevos"
 
 
 # ---------------- FEN · Quebradas críticas: lluvia en la cabecera, pronóstico y hechos que las nombran -----------------
