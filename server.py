@@ -36,6 +36,7 @@ from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutTimeout
 import html
 import io
 import multiprocessing
+import difflib
 import json
 import os
 import queue
@@ -6480,6 +6481,17 @@ def _registrar_alertas(nuevas, al_panel=False):
     with _db_lock, db() as con:
         _tabla_ciber(con)
         for a in nuevas:
+            # la misma cuenta publicando el mismo mensaje dos veces (otro id, a veces con el final reescrito) es una
+            # sola alerta: mismo comienzo y textos parecidos en al menos un 70 %
+            def _huella(t):
+                return normalizar(re.sub(r"https?://\S+|\s+", " ", t or "")).strip()
+            h = _huella(a["texto"])
+            previos = con.execute("SELECT texto FROM alertas_ciber WHERE LOWER(cuenta) = ? AND id != ? AND fecha >= ?",
+                                  (str(a["cuenta"]).lower(), a["id"], iso(ahora() - timedelta(hours=72)))).fetchall()
+            if len(h) >= 40 and any(_huella(t)[:100] == h[:100] and
+                                    difflib.SequenceMatcher(None, _huella(t)[:400], h[:400]).ratio() >= 0.7
+                                    for (t,) in previos):
+                continue
             cur = con.execute("INSERT OR IGNORE INTO alertas_ciber (id, cuenta, texto, url, fecha, entidades, organizacion,"
                               " sector, capturado) VALUES (?,?,?,?,?,?,?,?,?)",
                               (a["id"], a["cuenta"], a["texto"][:3000], url_segura(a["url"]), a["fecha"],
@@ -10092,8 +10104,9 @@ def evaluar_casos_fen():
             con.execute("DELETE FROM fen_eventos WHERE fecha < ?", (iso(ahora() - timedelta(days=90)),))
     avisar = set(cfg.get("avisar_estados") or [])
     # al celular: entra en un estado a avisar, o se cierra un caso que llegó a uno de ellos
-    al_celular = [e for e in eventos if ((e[0] != "Cierra" and e[5] in avisar) or (e[0] == "Cierra" and e[6] in avisar))
-                  and _es_capital(e[2])]  # solo capitales de región (lo demás queda en el mapa y en los casos)
+    # los casos FEN por provincia ya no van al celular: ahí solo llegan eventos concretos en capitales de región
+    # (avisar_eventos_capitales); los casos siguen en el mapa y en la lista de casos
+    al_celular = []
     notificar_fen(al_celular)
     abiertos = sum(1 for p in d["provincias"] if caso_abierto(f"fen|{p}"))
     return (f"{abiertos} casos FEN abiertos; {len(eventos)} cambios en esta revisión, {len(al_celular)} enviados al "
@@ -10307,7 +10320,13 @@ def avisar_eventos_capitales():
         orden = {"Lluvia torrencial": 0, "Inundación": 1, "Huaico": 2}
         es = sorted(es, key=lambda e: orden.get(e["peligro"], 9))
         frases = [_frase_evento(e) for e in es]
-        titulo = f"{es[0]['ciudad']}: " + "; ".join(frases)
+        # «Está lloviendo fuerte y hay inundaciones en Piura» (sin repetir la ciudad en cada frase)
+        cortas = [re.sub(rf" en {re.escape(es[0]['ciudad'])}$", "", f) for f in frases]
+        if all(c != f for c, f in zip(cortas, frases)):
+            titulo = " y ".join(cortas) + f" en {es[0]['ciudad']}"
+        else:
+            titulo = "; ".join(frases)
+        titulo = titulo[0].upper() + titulo[1:]
         lineas = []
         for e, fr in zip(es, frases):
             lineas.append(fr[0].upper() + fr[1:] + ".")
