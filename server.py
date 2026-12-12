@@ -4040,6 +4040,9 @@ def enviar_notificacion(titulo, mensaje, prioridad="high", etiquetas="rotating_l
              "Tags": etiquetas, "Content-Type": "text/plain; charset=utf-8"}
         if url:
             h["Click"] = url
+        token = os.environ.get("NOTIFY_NTFY_TOKEN", "").strip()  # cuenta de ntfy (necesaria para la copia por correo)
+        if re.fullmatch(r"tk_[A-Za-z0-9]{20,64}", token):
+            h["Authorization"] = f"Bearer {token}"
         # copia por correo a través del mismo ntfy (sin cuenta ni contraseña): solo los avisos que exigen actuar ya
         correo_ntfy = os.environ.get("NOTIFY_EMAIL", "").strip()
         if re.fullmatch(r"[^@\s,]+@[^@\s,]+\.[a-z]{2,}", correo_ntfy, re.I) and _va_a_correo(tipo, nivel, titulo):
