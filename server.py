@@ -3831,7 +3831,9 @@ def _incidente_pendiente(red):
 _NOTIF = {"ultima": {}}
 
 
-# Correo (SMTP, p. ej. Gmail con contraseña de aplicación): solo los avisos que exigen actuar ya (el FEN, solo por ntfy). Variables:
+# Correo: lo más simple es NOTIFY_EMAIL=<dirección> (ntfy reenvía el aviso por correo; ntfy.sh admite ~16 correos
+# seguidos y luego 1 por hora, de sobra para estos avisos). Alternativa con servidor propio: SMTP, abajo.
+# Solo los avisos que exigen actuar ya (el FEN, solo por ntfy). Variables:
 # MAIL_USER (cuenta que envía), MAIL_PASSWORD (contraseña de aplicación), MAIL_TO (destinatarios, separados por coma),
 # opcionales MAIL_SMTP_HOST (smtp.gmail.com) y MAIL_SMTP_PORT (465). config.json → correo.todos = true para enviar todo.
 def _hay_correo():
@@ -4038,11 +4040,15 @@ def enviar_notificacion(titulo, mensaje, prioridad="high", etiquetas="rotating_l
              "Tags": etiquetas, "Content-Type": "text/plain; charset=utf-8"}
         if url:
             h["Click"] = url
+        # copia por correo a través del mismo ntfy (sin cuenta ni contraseña): solo los avisos que exigen actuar ya
+        correo_ntfy = os.environ.get("NOTIFY_EMAIL", "").strip()
+        if re.fullmatch(r"[^@\s,]+@[^@\s,]+\.[a-z]{2,}", correo_ntfy, re.I) and _va_a_correo(tipo, nivel, titulo):
+            h["Email"] = correo_ntfy
         try:
             http_get(f"{servidor}/{tema}", h, data=((etiqueta_txt + "\n") if etiqueta_txt else "").encode("utf-8")
                      + re.sub(r"\*\*?([^*\n]+)\*\*?", r"\1", mensaje).encode("utf-8"), timeout=30)
             enviados += 1
-            _log_aviso("ntfy", titulo, True)
+            _log_aviso("ntfy" + (" + correo" if "Email" in h else ""), titulo, True)
         except Exception as e:
             errores.append(f"ntfy: {_error_http(e)}")
             _log_aviso("ntfy", titulo, False, _error_http(e))
