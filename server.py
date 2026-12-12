@@ -6318,17 +6318,49 @@ def _leer_cuenta_x(handle):
     return out
 
 
+def _referentes_rsshub(handles):
+    """Tuits recientes de las cuentas referentes por RSSHub, en búsquedas agrupadas («from:a OR from:b …», ~400
+    caracteres cada una) para no gastar el cupo de X con una consulta por cuenta. {handle_minúsculas: [posts]}."""
+    base = os.environ.get("RSSHUB_URL", "").rstrip("/")
+    pausa = _pausa_rsshub()
+    if not base or (pausa and pausa > ahora()):
+        raise RutaInactiva("RSSHub no disponible o en pausa")
+    grupos, actual = [], []
+    for h in handles:
+        if actual and len(" OR ".join(f"from:{x}" for x in actual + [h])) > 400:
+            grupos.append(actual)
+            actual = []
+        actual.append(h)
+    if actual:
+        grupos.append(actual)
+    out = {h.lower(): [] for h in handles}
+    for g in grupos:
+        for it in _rsshub_buscar(base, " OR ".join(f"from:{x}" for x in g), {}):
+            h = it["autor"].lstrip("@").lower()
+            if h in out:
+                out[h].append({"id": it["id"], "texto": it["texto"], "url": it["url"], "fecha": it["fecha"],
+                               "cuenta": it["autor"]})
+        time.sleep(3)
+    ruta_ok("Ciberseguridad", "X referentes (RSSHub)", f"{len(grupos)} búsquedas")
+    return out
+
+
 def revisar_referentes_x():
     """Lee las cuentas referentes y guarda solo lo que toca al sistema financiero, seguros o AFP del Perú.
-    Lo que nombra a una entidad monitoreada entra además al panel como Ciberseguridad / hackeos."""
+    Lo que nombra a una entidad monitoreada entra además al panel como Ciberseguridad / hackeos. Primero por RSSHub
+    (Nitter dejó de responder en dic. 2026); si RSSHub no está, cuenta por cuenta por Nitter."""
     cfg = _cfg_referentes()
     nuevas, errores = [], []
-    for h in cfg.get("cuentas", []):
-        h = str(h).lstrip("@").strip()
-        if not re.fullmatch(r"\w{1,30}", h):
-            continue
+    handles = [str(h).lstrip("@").strip() for h in cfg.get("cuentas", [])]
+    handles = [h for h in handles if re.fullmatch(r"\w{1,30}", h)]
+    try:
+        por_rsshub = _referentes_rsshub(handles)
+    except Exception as e:
+        por_rsshub = None
+        ruta_fallo("Ciberseguridad", "X referentes (RSSHub)", e)
+    for h in handles:
         try:
-            posts = _leer_cuenta_x(h)
+            posts = por_rsshub[h.lower()] if por_rsshub is not None else _leer_cuenta_x(h)
         except Exception as e:
             errores.append(f"@{h}: {type(e).__name__}")
             continue
@@ -6339,7 +6371,9 @@ def revisar_referentes_x():
             ev = evaluar_alerta_ciber(p["texto"], peruana)
             if ev:
                 nuevas.append({**p, **ev})
-        time.sleep(2)
+        if por_rsshub is None:
+            time.sleep(2)
+    nuevas += _ciber_desde_busqueda(cfg)
     para_avisar = _registrar_alertas(nuevas, al_panel=True)
     _avisar_ciber(para_avisar, cfg)
     ESTADO["referentes_x"] = {"ultima_revision": iso(ahora()), "cuentas": len(cfg.get("cuentas", [])),
@@ -6349,6 +6383,28 @@ def revisar_referentes_x():
         print(f"[{datetime.now():%H:%M:%S}] Ciberseguridad (X referentes): {len(para_avisar)} alertas nuevas del SF peruano",
               flush=True)
     return para_avisar
+
+
+def _ciber_desde_busqueda(cfg, horas=24):
+    """Publicaciones de X que entraron por la búsqueda general (no por las cuentas referentes) y tratan de un
+    incidente de ciberseguridad de una entidad monitoreada: también alimentan el caso de ciberseguridad. Una sola
+    cuenta que no es referente cuenta como rumor (evaluar_ciber); dos o más, como corroborado."""
+    with _db_lock, db() as con:
+        _tabla_ciber(con)
+        ya = {r[0] for r in con.execute("SELECT id FROM alertas_ciber WHERE fecha >= ?", (iso(ahora() - timedelta(hours=horas)),))}
+        filas = con.execute("SELECT id, autor, texto, url, fecha FROM items WHERE fuente = 'X' AND oculto = 0 AND fecha >= ? "
+                            "AND categorias LIKE '%Ciberseguridad%' AND meta NOT LIKE '%\"tipo\": \"alerta_ciber\"%' "
+                            "AND meta NOT LIKE '%\"tipo\": \"oficial\"%'",
+                            (iso(ahora() - timedelta(hours=horas)),)).fetchall()
+    out = []
+    for r in filas:
+        if r["id"] in ya or not HECHO_CIBER.search(normalizar(r["texto"] or "")):
+            continue
+        ev = evaluar_alerta_ciber(r["texto"] or "")
+        if ev and ev["entidades"]:
+            out.append({"id": r["id"], "texto": r["texto"] or "", "url": r["url"] or "", "fecha": r["fecha"],
+                        "cuenta": r["autor"] or "X", "busqueda": True, **ev})
+    return out
 
 
 def _guardar_marcas_migracion(hechas):
@@ -6523,10 +6579,15 @@ def evaluar_ciber(alertas, clase, entidades):
     except sqlite3.Error:
         prensa = []
     prensa = [p for p in prensa if any(n in normalizar(p) for n in nombres if len(n) >= 4)]
+    referentes = {"@" + str(h).lstrip("@").lower() for h in _cfg_referentes().get("cuentas", [])}
+    # cuentas de la búsqueda general (cualquier usuario de X): solas no pasan de rumor
+    solo_busqueda = all((c or "").startswith("@") and (c or "").lower() not in referentes for c in cuentas)
     if CONFIRMA.search(t) or any(CONFIRMA.search(normalizar(p)) for p in prensa):
         col, estado = 0, "Confirmado"
     elif len(cuentas) >= 2 or prensa:
         col, estado = 1, "Corroborado"
+    elif solo_busqueda:
+        col, estado = 3, "Rumor"
     elif EVIDENCIA_CIBER.search(t):
         col, estado = 2, "Reportado"
     else:
@@ -6564,7 +6625,10 @@ def _avisar_ciber(alertas, cfg):
         # la víctima identifica el caso; los reguladores etiquetados (SBS, BCRP…) no
         ents = [e for e in a["entidades"] if normalizar(e) not in NO_IDENTIFICAN] or a["entidades"]
         org = a.get("organizacion") or ""
-        propia = org and normalizar(org) in {normalizar(e) for e in ents}
+        # la organización es la propia entidad si la nombra («Superintendencia de Banca… (SBS)», «Sbs»): mismo caso
+        propia = org and (normalizar(org) in {normalizar(e) for e in ents} or any(
+            re.search(r"(?<![a-z0-9])" + re.escape(normalizar(e)) + r"(?![a-z0-9])", normalizar(org)) for e in ents)
+            or set(detectar_bancos(org, True)) & set(ents))
         victima = org if org and not propia else ", ".join(ents) or org or a["sector"]
         quien = (f"{org} ({', '.join(ents)})" if org and not propia and ents else victima)
         tipo = re.search(r"\|\s*([^|]{3,40}?)\s*\|", a["texto"])
