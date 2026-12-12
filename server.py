@@ -1941,6 +1941,12 @@ def _consultas_x_rsshub():
     ctx = CONFIG.get("nitter", {}).get("contexto_busqueda", ["peru", "perú", "lima", "soles", "yape", "plin"])
     if amb and ctx:
         consultas.append("(" + " OR ".join(f'"{a}"' for a in amb) + ") (" + " OR ".join(ctx) + ") lang:es")
+    # lo que publican y responden las cuentas oficiales (comunicados de caída y restablecimiento, «estamos trabajando
+    # para…»): antes lo leía Nitter (x_respuestas_oficiales), caído desde dic. 2026
+    if handles:
+        consultas.append(" OR ".join(f"from:{h}" for h in handles))
+    # búsquedas propias del analista (Configuración → nitter.consultas_extra), p. ej. SBS junto a hackeo o filtración
+    consultas += [str(q) for q in CONFIG.get("nitter", {}).get("consultas_extra", []) if str(q).strip()]
     return consultas
 
 
@@ -6325,14 +6331,12 @@ def _referentes_rsshub(handles):
     pausa = _pausa_rsshub()
     if not base or (pausa and pausa > ahora()):
         raise RutaInactiva("RSSHub no disponible o en pausa")
-    grupos, actual = [], []
-    for h in handles:
-        if actual and len(" OR ".join(f"from:{x}" for x in actual + [h])) > 400:
-            grupos.append(actual)
-            actual = []
-        actual.append(h)
-    if actual:
-        grupos.append(actual)
+    # RSSHub trae los 20 tuits más recientes por búsqueda: grupos chicos (las cuentas de mucho volumen tapaban a las
+    # demás) y las cuentas peruanas en su propio grupo
+    peru = {str(x).lstrip("@").lower() for x in _cfg_referentes().get("cuentas_peru", [])}
+    propias = [h for h in handles if h.lower() in peru]
+    resto = [h for h in handles if h.lower() not in peru]
+    grupos = ([propias] if propias else []) + [resto[i:i + 4] for i in range(0, len(resto), 4)]
     out = {h.lower(): [] for h in handles}
     for g in grupos:
         for it in _rsshub_buscar(base, " OR ".join(f"from:{x}" for x in g), {}):
@@ -6688,8 +6692,11 @@ FUENTES_CIBER = {"ransomware_live": 60, "telegram": 15, "dominios": 360, "urlhau
 CANALES_TELEGRAM = ["ransomfeednews", "ransomlook"]
 # Actores y canales vigilados: de ellos se registra todo (no solo lo que toca al SF) y se buscan sus alias en X
 ACTORES_VIGILADOS = ["NULLEDPE", "Loco Dave", "STARS 2", "CIAC", "Direwolf"]  # nombres de canal/autor en Telegram
-ALIAS_X_VIGILADOS = ["NULLEDPE"]
-ALIAS_X_SOLO_PERU = ["Direwolf"]  # grupos globales: en X solo se guarda lo que toca al SF peruano  # en X solo alias inconfundibles ("Loco Dave" a secas es un personaje de videojuego)
+# Actores que ya atacaron al SF peruano según las alertas del monitor (sep.-dic. 2026): SBS (VYRKOR_TEAM), Banco de
+# la Nación (TEAMSTARS / SWICK ROOT), Banco Pichincha (rivaiadata, returnero), Izipay (ShadowCrown), Inclub (TaleLover)
+ALIAS_X_VIGILADOS = ["NULLEDPE", "VYRKOR_TEAM", "TEAMSTARS", "TEAM-Stars", "SWICK ROOT", "rivaiadata", "returnero",
+                     "ShadowCrown", "TaleLover"]
+ALIAS_X_SOLO_PERU = ["Direwolf", "qilin", "apt73"]  # grupos globales: en X solo se guarda lo que toca al SF peruano  # en X solo alias inconfundibles ("Loco Dave" a secas es un personaje de videojuego)
 
 
 def _es_vigilado(*nombres):
@@ -7109,9 +7116,28 @@ def ciber_actores_x():
     out = []
     cfgc = _cfg_ciber()
     solo_peru = set(cfgc.get("alias_x_peru", ALIAS_X_SOLO_PERU))
-    for alias in list(cfgc.get("alias_x", ALIAS_X_VIGILADOS)) + list(solo_peru):
-        if len(str(alias)) < 4:
-            continue
+    # la lista del código se suma a la de la configuración (un actor nuevo no se pierde por una configuración antigua)
+    solo_peru = set(solo_peru) | set(ALIAS_X_SOLO_PERU)
+    aliases = [a for a in dict.fromkeys(list(cfgc.get("alias_x", [])) + ALIAS_X_VIGILADOS + sorted(solo_peru)) if len(str(a)) >= 4]
+    base = os.environ.get("RSSHUB_URL", "").rstrip("/")
+    pausa = _pausa_rsshub()
+    if base and aliases and not (pausa and pausa > ahora()):  # una sola búsqueda en RSSHub (Nitter cayó en dic. 2026)
+        vistos = []
+        for k in range(0, len(aliases), 3):  # de a 3: con 20 tuits por búsqueda, un actor activo tapaba a los demás
+            vistos += _rsshub_buscar(base, " OR ".join(f'"{a}"' for a in aliases[k:k + 3]), {})
+            time.sleep(3)
+        for it in {x["id"]: x for x in vistos}.values():
+            alias = next((a for a in aliases if normalizar(str(a)) in normalizar(it["texto"])), None)
+            if not alias:
+                continue
+            ev = evaluar_alerta_ciber(it["texto"], alias not in solo_peru)
+            if not ev and alias in solo_peru:
+                continue
+            ev = ev or {"entidades": detectar_bancos(it["texto"], True), "organizacion": str(alias)[:60], "sector": "Actor vigilado"}
+            out.append({"id": it["id"], "texto": sin_datos_personales(it["texto"]), "url": it["url"], "fecha": it["fecha"],
+                        "cuenta": it["autor"], **ev})
+        return out
+    for alias in aliases:
         _, raiz, _ = _nitter_get("/search/rss?" + urllib.parse.urlencode({"f": "tweets", "q": f'"{alias}"'}))
         for i in raiz.iter("item"):
             desc = re.split(r"<blockquote|<hr", i.findtext("description", "") or "")[0]
