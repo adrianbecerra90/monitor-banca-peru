@@ -3831,7 +3831,7 @@ def _incidente_pendiente(red):
 _NOTIF = {"ultima": {}}
 
 
-# Correo (SMTP, p. ej. Gmail con contraseña de aplicación): solo los avisos que exigen actuar ya. Variables:
+# Correo (SMTP, p. ej. Gmail con contraseña de aplicación): solo los avisos que exigen actuar ya (el FEN, solo por ntfy). Variables:
 # MAIL_USER (cuenta que envía), MAIL_PASSWORD (contraseña de aplicación), MAIL_TO (destinatarios, separados por coma),
 # opcionales MAIL_SMTP_HOST (smtp.gmail.com) y MAIL_SMTP_PORT (465). config.json → correo.todos = true para enviar todo.
 def _hay_correo():
@@ -3845,7 +3845,6 @@ def _va_a_correo(tipo, nivel, titulo):
     return (tipo == "Prueba"
             or (tipo == "Interrupción" and (nivel == "Crítico" or "Confirmado" in t))
             or (tipo == "Ciberseguridad" and ("Corroborado" in t or "Confirmado" in t))
-            or (tipo == "FEN" and t.startswith("FEN · ") and "[CASO-" not in t)
             or (tipo == "Fuente caída" and t.startswith("Fuente caída")))
 
 
