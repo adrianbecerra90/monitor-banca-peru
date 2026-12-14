@@ -3846,7 +3846,7 @@ def _va_a_correo(tipo, nivel, titulo):
     t = titulo or ""
     return (tipo == "Prueba"
             or (tipo == "Interrupción" and (nivel == "Crítico" or "Confirmado" in t))
-            or (tipo == "Ciberseguridad" and ("Corroborado" in t or "Confirmado" in t))
+            or (tipo == "Ciberseguridad" and any(e in t for e in ("Reportado", "Corroborado", "Confirmado")))
             or (tipo == "Fuente caída" and t.startswith("Fuente caída")))
 
 
