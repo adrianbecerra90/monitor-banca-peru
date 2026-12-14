@@ -3840,12 +3840,13 @@ def _hay_correo():
     return all(os.environ.get(k, "").strip() for k in ("MAIL_USER", "MAIL_PASSWORD", "MAIL_TO"))
 
 
-def _va_a_correo(tipo, nivel, titulo):
+def _va_a_correo(tipo, nivel, titulo, mensaje=""):
     if CONFIG.get("correo", {}).get("todos"):
         return True
     t = titulo or ""
     return (tipo == "Prueba"
-            or (tipo == "Interrupción" and (nivel == "Crítico" or "Confirmado" in t))
+            # interrupciones por impacto, con cualquier certeza: esperar la confirmación de la entidad es enterarse tarde
+            or (tipo == "Interrupción" and re.search(r"Impacto (alto|medio-alto)\b", mensaje or "", re.I))
             or (tipo == "Ciberseguridad" and any(e in t for e in ("Reportado", "Corroborado", "Confirmado")))
             or (tipo == "Fuente caída" and t.startswith("Fuente caída")))
 
@@ -4045,7 +4046,7 @@ def enviar_notificacion(titulo, mensaje, prioridad="high", etiquetas="rotating_l
             h["Authorization"] = f"Bearer {token}"
         # copia por correo a través del mismo ntfy (sin cuenta ni contraseña): solo los avisos que exigen actuar ya
         correo_ntfy = os.environ.get("NOTIFY_EMAIL", "").strip()
-        if re.fullmatch(r"[^@\s,]+@[^@\s,]+\.[a-z]{2,}", correo_ntfy, re.I) and _va_a_correo(tipo, nivel, titulo):
+        if re.fullmatch(r"[^@\s,]+@[^@\s,]+\.[a-z]{2,}", correo_ntfy, re.I) and _va_a_correo(tipo, nivel, titulo, mensaje):
             h["Email"] = correo_ntfy
         cuerpo_ntfy = (((etiqueta_txt + "\n") if etiqueta_txt else "").encode("utf-8")
                        + re.sub(r"\*\*?([^*\n]+)\*\*?", r"\1", mensaje).encode("utf-8"))
@@ -4066,7 +4067,7 @@ def enviar_notificacion(titulo, mensaje, prioridad="high", etiquetas="rotating_l
             _log_aviso("ntfy", titulo, False, _error_http(e))
     elif tema:
         _log_aviso("ntfy", titulo, False, "NOTIFY_NTFY_TOPIC no válido (12 a 64 letras, números, - o _)")
-    if _hay_correo() and _va_a_correo(tipo, nivel, titulo):
+    if _hay_correo() and _va_a_correo(tipo, nivel, titulo, mensaje):
         try:
             enviar_correo(titulo, nivel, etiqueta_txt, mensaje, url)
             enviados += 1
