@@ -6244,7 +6244,7 @@ def trabajador_reportes():
 
 
 # Fuentes sin las que el monitor queda ciego: (nombre, cómo se mide la última llegada de datos, umbral en minutos de
-# día, umbral de noche 00-06 Lima, qué se deja de ver). Se mide con datos guardados, no con «la ruta respondió»: una
+# día, umbral de noche 00-08 Lima, qué se deja de ver). Se mide con datos guardados, no con «la ruta respondió»: una
 # ruta puede responder vacía días enteros (así pasó con Nitter en dic. 2026 y nadie se enteró).
 FUENTES_CRITICAS = [
     ("X · quejas e interrupciones", "SELECT MAX(capturado) FROM items WHERE fuente = 'X'", 90, 240,
@@ -6262,7 +6262,7 @@ def vigilar_fuentes():
     """Avisa una vez cuando una fuente crítica deja de traer datos más allá de su umbral, y otra cuando vuelve."""
     if not _hay_canal_aviso():
         return
-    noche = ahora().astimezone(LIMA).hour < 6
+    noche = ahora().astimezone(LIMA).hour < 8  # de madrugada X y la prensa traen poco; hasta las 08:00 umbral nocturno
     for nombre, sql, dia, de_noche, que in FUENTES_CRITICAS:
         with _db_lock, db() as con:
             con.execute("CREATE TABLE IF NOT EXISTS marcas (clave TEXT PRIMARY KEY, valor TEXT)")
