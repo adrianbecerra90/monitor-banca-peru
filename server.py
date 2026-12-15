@@ -1835,6 +1835,18 @@ def _prensa_ya_avisada(texto):
 
 
 # La entidad comunica que ya está resuelto: cierra el evento (no es un aviso de falla)
+_CORREO_NTFY = {}
+
+
+def _es_respuesta(texto):
+    """Respuesta a un cliente («@cliente …», o «Re @cliente …» como la trae RSSHub), no un comunicado general."""
+    return bool(re.match(r"\s*(re\s+)?@", texto or "", re.I))
+
+
+# Cuentas que publican caídas detectadas por reportes de usuarios (tipo Downdetector): señal temprana e independiente
+MONITORES_CAIDA = {"@statusisdown", "@downdetector", "@downdetectores", "@isitdownrightnow", "@outage_report"}
+
+
 AVISO_RESTABLECIDO = re.compile(r"\b(restablecid[oa]s?|ha sido restablecid|(funcionando|operando|opera|funciona) con normalidad|"
                                 r"(ya|nuevamente) (se encuentra[n]? |esta[n]? )?(operativ|disponible|funcionando)|solucionad[oa]s?)")
 # La falla es de un tercero (PayPal, una pasarela, un proveedor) o es un mantenimiento planificado: no es caída propia
@@ -4046,7 +4058,8 @@ def enviar_notificacion(titulo, mensaje, prioridad="high", etiquetas="rotating_l
             h["Authorization"] = f"Bearer {token}"
         # copia por correo a través del mismo ntfy (sin cuenta ni contraseña): solo los avisos que exigen actuar ya
         correo_ntfy = os.environ.get("NOTIFY_EMAIL", "").strip()
-        if re.fullmatch(r"[^@\s,]+@[^@\s,]+\.[a-z]{2,}", correo_ntfy, re.I) and _va_a_correo(tipo, nivel, titulo, mensaje):
+        if re.fullmatch(r"[^@\s,]+@[^@\s,]+\.[a-z]{2,}", correo_ntfy, re.I) and _va_a_correo(tipo, nivel, titulo, mensaje) \
+                and _CORREO_NTFY.get("agotado") != ahora().astimezone(LIMA).date():
             h["Email"] = correo_ntfy
         cuerpo_ntfy = (((etiqueta_txt + "\n") if etiqueta_txt else "").encode("utf-8")
                        + re.sub(r"\*\*?([^*\n]+)\*\*?", r"\1", mensaje).encode("utf-8"))
@@ -4054,10 +4067,12 @@ def enviar_notificacion(titulo, mensaje, prioridad="high", etiquetas="rotating_l
             try:
                 http_get(f"{servidor}/{tema}", h, data=cuerpo_ntfy, timeout=30)
             except urllib.error.HTTPError as e:
-                if "Email" not in h or e.code != 400:
+                if "Email" not in h or not 400 <= e.code < 500:
                     raise
                 # ntfy rechazó la copia por correo (p. ej. exige cuenta): el aviso al celular sale igual
                 errores.append(f"correo vía ntfy: {_error_http(e)}")
+                if e.code == 429:  # cupo diario de correos de ntfy agotado: hasta mañana, solo celular
+                    _CORREO_NTFY["agotado"] = ahora().astimezone(LIMA).date()
                 h.pop("Email")
                 http_get(f"{servidor}/{tema}", h, data=cuerpo_ntfy, timeout=30)
             enviados += 1
@@ -5256,9 +5271,12 @@ def _senales_caida(b, desde_cierre=None):
         if meta.get("tipo") == "oficial":
             if meta.get("cuenta") and meta["cuenta"] != b:
                 continue  # la cuenta oficial de otra entidad no confirma la falla de esta
-            if r["fecha"] >= iso(t - timedelta(hours=2)) and not (r["texto"] or "").lstrip().startswith("@") and \
+            if r["fecha"] >= iso(t - timedelta(hours=2)) and not _es_respuesta(r["texto"]) and \
                     AVISO_OFICIAL_CAIDA.search(tn) and not AVISO_RESTABLECIDO.search(tn) and not MANTENIMIENTO.search(tn):
                 oficial.append(r)
+        elif (r["autor"] or "").lower() in MONITORES_CAIDA:
+            if r["fecha"] >= iso(t - timedelta(hours=2)) and re.search(r"caid|\bdown\b|problemas|interrupc", tn):
+                prensa.append(r)  # «Plin está caído para algunos usuarios, según los reportes»
         elif meta.get("tipo") == "noticia" or r["fuente"] == "Noticias":
             anio = t.astimezone(LIMA).year
             # la nota debe tratar de una caída (categoría de la IA o las reglas), no solo nombrar un servicio
@@ -5442,11 +5460,11 @@ def avisar_graves(nuevos):
             continue
         t_norm = normalizar(n.get("texto", ""))
         # solo un comunicado general (la respuesta "@cliente … funciona con normalidad" suele negar una falla)
-        if n.get("tipo") == "oficial" and AVISO_RESTABLECIDO.search(t_norm) and not (n.get("texto") or "").lstrip().startswith("@"):
+        if n.get("tipo") == "oficial" and AVISO_RESTABLECIDO.search(t_norm) and not _es_respuesta(n.get("texto")):
             for b in n.get("bancos") or []:
                 _cerrar_por_restablecimiento(b, n)
             continue
-        if n.get("tipo") == "oficial" and MANTENIMIENTO.search(t_norm) and not (n.get("texto") or "").lstrip().startswith("@"):
+        if n.get("tipo") == "oficial" and MANTENIMIENTO.search(t_norm) and not _es_respuesta(n.get("texto")):
             # un mantenimiento anunciado no es una falla: se informa (una vez) y no abre un evento; si durante el
             # mantenimiento se quejan los usuarios, eso sí se valora como siempre
             for b in n.get("bancos") or []:
@@ -5454,7 +5472,7 @@ def avisar_graves(nuevos):
             continue
         oficial = n.get("tipo") == "oficial" and AVISO_OFICIAL_CAIDA.search(t_norm)
         # "@cliente Hola, lamentamos…" es la respuesta a una persona; sin @ al inicio es un comunicado general
-        tipo_oficial = ("confirmacion" if (n.get("texto") or "").lstrip().startswith("@") else "comunicado") if oficial else ""
+        tipo_oficial = ("confirmacion" if _es_respuesta(n.get("texto")) else "comunicado") if oficial else ""
         cats_foco = set(n.get("categorias") or []) & set(FOCO)
         caida = n.get("es_queja") and "App / canales caídos" in cats_foco
         grave = n.get("es_queja") and (n.get("severidad") or 0) >= 2 and cats_foco and not caida
@@ -5832,7 +5850,7 @@ def evaluar_interrupcion(b, filas, hasta):
             continue
         t = normalizar(r["texto"] or "")
         tipo = r["_meta"].get("tipo")
-        if tipo == "oficial" and AVISO_OFICIAL_CAIDA.search(t) and not (r["texto"] or "").lstrip().startswith("@"):
+        if tipo == "oficial" and AVISO_OFICIAL_CAIDA.search(t) and not _es_respuesta(r["texto"]):
             if MANTENIMIENTO.search(t) or AVISO_EXTERNO.search(t):
                 aviso_mant = True
             else:
@@ -6722,7 +6740,9 @@ def evaluar_ciber(alertas, clase, entidades):
     referentes = {"@" + str(h).lstrip("@").lower() for h in _cfg_referentes().get("cuentas", [])}
     # cuentas de la búsqueda general (cualquier usuario de X): solas no pasan de rumor
     solo_busqueda = all((c or "").startswith("@") and (c or "").lower() not in referentes for c in cuentas)
-    if CONFIRMA.search(t) or any(CONFIRMA.search(normalizar(p)) for p in prensa):
+    if solo_busqueda and len(cuentas) < 2:
+        col, estado = 3, "Rumor"  # p. ej. «Siempre los hackean» de un cliente molesto no es un incidente
+    elif CONFIRMA.search(t) or any(CONFIRMA.search(normalizar(p)) for p in prensa):
         col, estado = 0, "Confirmado"
     elif len(cuentas) >= 2 or prensa:
         col, estado = 1, "Corroborado"
