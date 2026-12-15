@@ -1954,6 +1954,10 @@ def _consultas_x_rsshub():
     ctx = CONFIG.get("nitter", {}).get("contexto_busqueda", ["peru", "perú", "lima", "soles", "yape", "plin"])
     if amb and ctx:
         consultas.append("(" + " OR ".join(f'"{a}"' for a in amb) + ") (" + " OR ".join(ctx) + ") lang:es")
+    # Búsquedas de fallas por entidad, primero: RSSHub trae solo los 20 tuits más recientes por búsqueda, y la búsqueda
+    # general de los bancos grandes juntos se llenaba en minutos (dic. 2026: una caída de Plin/Interbank pasó casi
+    # sin quejas registradas). Con el término de falla, los 20 tuits son quejas y cada entidad grande va sola.
+    consultas = _consultas_fallas_x(handles) + consultas
     # lo que publican y responden las cuentas oficiales (comunicados de caída y restablecimiento, «estamos trabajando
     # para…»): antes lo leía Nitter (x_respuestas_oficiales), caído desde dic. 2026
     if handles:
@@ -1961,6 +1965,31 @@ def _consultas_x_rsshub():
     # búsquedas propias del analista (Configuración → nitter.consultas_extra), p. ej. SBS junto a hackeo o filtración
     consultas += [str(q) for q in CONFIG.get("nitter", {}).get("consultas_extra", []) if str(q).strip()]
     return consultas
+
+
+FALLA_X = ('caido OR caída OR caida OR cayo OR "se cayó" OR "no funciona" OR "no puedo" OR "no me deja" OR falla OR '
+           'fallando OR error OR intermitencia OR "no carga" OR "sin servicio" OR "no abre" OR "no sirve" OR "no llega"')
+# entidades con más volumen van solas; las demás se agrupan
+GRUPOS_FALLA_X = [["Yape"], ["Plin"], ["BCP"], ["Interbank"], ["BBVA Perú", "Scotiabank Perú"], ["Banco de la Nación"],
+                  ["Banco Pichincha", "Interseguro", "SBS", "BCRP", "Italtel Perú"]]
+
+
+def _consultas_fallas_x(handles):
+    out = []
+    for grupo in CONFIG.get("rsshub", {}).get("grupos_falla", GRUPOS_FALLA_X):
+        terminos = []
+        for b in grupo:
+            c = BANCOS.get(b)
+            if not c:
+                continue
+            terminos += [f'"{t}"' for t in c["buscar"] if len(t) >= 3]
+            h = next((h for h, x in handles.items() if x == b), None)
+            if h:
+                terminos.append(f"@{h}")
+        if terminos:
+            q = f"({' OR '.join(terminos)}) ({FALLA_X}) lang:es"
+            out.append(q if len(q) <= 500 else f"({' OR '.join(terminos[:6])}) ({FALLA_X}) lang:es")
+    return out
 
 
 class LimiteX(RuntimeError):
@@ -2057,7 +2086,13 @@ def x_rsshub(rango=None):
     consultas = _consultas_x_rsshub()
     for q in consultas:
         try:
-            out += _rsshub_buscar(base, q, oficiales)
+            r = _rsshub_buscar(base, q, oficiales)
+            out += r
+            if len(r) >= 20 and r:
+                viejo = min(x["fecha"] for x in r)
+                if viejo > iso(ahora() - timedelta(minutes=cada)):
+                    print(f"  X · RSSHub: búsqueda saturada (20 tuits en menos de {cada} min, se pierden tuits): {q[:70]}",
+                          flush=True)
         except LimiteX:
             hasta = _pausar_rsshub(30)
             raise RutaInactiva(f"X limitó la búsqueda de la cuenta: en pausa hasta las {hasta.astimezone(LIMA):%H:%M} "
