@@ -4102,14 +4102,22 @@ def enviar_notificacion(titulo, mensaje, prioridad="high", etiquetas="rotating_l
             try:
                 http_get(f"{servidor}/{tema}", h, data=cuerpo_ntfy, timeout=30)
             except urllib.error.HTTPError as e:
-                if "Email" not in h or not 400 <= e.code < 500:
+                if e.code in (401, 403) and "Authorization" in h:
+                    # token de la cuenta de ntfy inválido o revocado (dic. 2026: un día entero sin avisos): el canal
+                    # admite publicar sin cuenta, así que el aviso sale igual, sin la copia por correo
+                    errores.append(f"token de ntfy rechazado ({e.code}): enviado sin cuenta")
+                    h.pop("Authorization")
+                    h.pop("Email", None)
+                    http_get(f"{servidor}/{tema}", h, data=cuerpo_ntfy, timeout=30)
+                elif "Email" not in h or not 400 <= e.code < 500:
                     raise
-                # ntfy rechazó la copia por correo (p. ej. exige cuenta): el aviso al celular sale igual
-                errores.append(f"correo vía ntfy: {_error_http(e)}")
-                if e.code == 429:  # cupo diario de correos de ntfy agotado: hasta mañana, solo celular
-                    _CORREO_NTFY["agotado"] = ahora().astimezone(LIMA).date()
-                h.pop("Email")
-                http_get(f"{servidor}/{tema}", h, data=cuerpo_ntfy, timeout=30)
+                else:
+                    # ntfy rechazó la copia por correo (p. ej. exige cuenta): el aviso al celular sale igual
+                    errores.append(f"correo vía ntfy: {_error_http(e)}")
+                    if e.code == 429:  # cupo diario de correos de ntfy agotado: hasta mañana, solo celular
+                        _CORREO_NTFY["agotado"] = ahora().astimezone(LIMA).date()
+                    h.pop("Email")
+                    http_get(f"{servidor}/{tema}", h, data=cuerpo_ntfy, timeout=30)
             enviados += 1
             _log_aviso("ntfy" + (" + correo" if "Email" in h else ""), titulo, True)
         except Exception as e:
