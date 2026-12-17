@@ -1806,7 +1806,8 @@ PRENSA_FALLA = re.compile(r"\b(caid[ao]s?|se cay[oó]|cayo|falla[sn]?|fallo|inte
                           r"inconvenientes?|fuera de servicio|no (se )?pued\w+ (operar|pagar|transferir|retirar|ingresar))\b")
 PRENSA_SERVICIO = re.compile(r"\b(app|aplicativo|aplicacion|banca (movil|por internet|digital|en linea)|web|plataforma|"
                              r"sistemas?|servicios?|canales?|cajeros?|agentes?|agencias?|transferencias?|pagos?|cobros?|"
-                             r"operaciones|tramites|tarjetas?|cuentas?|retiros?|depositos?|yape|plin|billetera)\b")
+                             r"operaciones|tramites|tarjetas?|cuentas?|retiros?|depositos?|yape|plin|billetera|"
+                             r"[a-z0-9-]+\.(pe|com|gob\.pe))\b")  # un portal nombrado por su dominio (Págalo.pe)
 PRENSA_MERCADO = re.compile(r"\b(bolsa|acciones|bvl|dolar|tipo de cambio|cotizacion\w*|precios?|utilidad\w*|ganancias?|"
                             r"inflacion|tasas? de interes|morosidad|ranking|clasificacion de riesgo|rating|"
                             r"caida de (la |las |los )?(demanda|ventas|creditos|colocaciones|depositos|tasas))\b")
@@ -5148,6 +5149,12 @@ SERVICIO_CRITICO = re.compile(r"\b(app|aplicativo|aplicacion|banca (movil|por in
 TERCERO_COMUN = re.compile(r"\b(reniec|visa|mastercard|niubiz|izipay|cce|camara de compensacion|sunat|aws|azure|cloudflare|"
                            r"proveedor externo)\b")
 # Resultado según impacto y certeza (None: sin aviso, queda en el reporte)
+# la prensa informa que la falla de un caso recién cerrado continúa (dic. 2026: Págalo.pe del Banco de la Nación,
+# resuelto 00:55 por falta de quejas; El Comercio y Perú21 seguían reportándolo suspendido en la mañana)
+PRENSA_SIGUE = re.compile(r"\b(sigue[n]?|continua[n]?|persiste[n]?|todavia|aun (no|sin|esta|estan|permanece)|permanece[n]?|"
+                          r"suspendid[oa]s?|segundo dia|tercer dia|\d+ dias|varios dias|desde (ayer|el (lunes|martes|miercoles|"
+                          r"jueves|viernes|sabado|domingo))|no se (ha )?restablec\w*|sin fecha de|hasta nuevo aviso|"
+                          r"still down|remains? (down|offline|suspended))\b")
 MATRIZ_INTERRUPCION = {
     "Alto": {"confirmada": "Crítico", "corroborada": "Crítico", "usuarios": "Grave"},
     "Medio-alto": {"confirmada": "Crítico", "corroborada": "Grave", "usuarios": "Medio"},
@@ -5357,14 +5364,20 @@ def evaluar_caida_en_vivo(b):
         return
     if not ev and cerrado.get("restablecido") and t - cerrado["restablecido"] < cfg.get("pico_ventana_min", 30) * 60:
         return  # la entidad acaba de confirmar el restablecimiento: las quejas de antes no reabren
-    # recién cerrado (24 h): la prensa que sigue saliendo sobre lo mismo no lo reabre; solo quejas nuevas o la entidad
-    if not ev and cerrado.get("cerrado") and t - cerrado["cerrado"] < 24 * 3600 and not (amplio or oficial):
+    # recién cerrado (24 h): la prensa que repite lo ya visto no lo reabre; sí quejas nuevas, la entidad, o una nota
+    # nueva que dice que la falla sigue (entonces el caso se reabre como «Sigue»)
+    sigue = [r for r in prensa if PRENSA_SIGUE.search(normalizar(r["texto"] or ""))
+             and not AVISO_RESTABLECIDO.search(normalizar(r["texto"] or ""))] \
+        if not ev and cerrado.get("caso") and cerrado.get("cerrado") and t - cerrado["cerrado"] < 24 * 3600 else []
+    if not ev and cerrado.get("cerrado") and t - cerrado["cerrado"] < 24 * 3600 and not (amplio or oficial or sigue):
         return
     textos = normalizar(" ".join((r["texto"] or "") for r in quejas + oficial + prensa))
     critico = bool(SERVICIO_CRITICO.search(textos))
     primera = min([datetime.fromisoformat(r["fecha"]) for r in quejas] or [ahora()])
     if ev.get("primera"):
         primera = min(primera, datetime.fromisoformat(ev["primera"]))
+    if sigue and cerrado.get("inicio"):  # la falla que sigue se mide desde su inicio, no desde la nota de hoy
+        primera = min(primera, datetime.fromtimestamp(cerrado["inicio"], timezone.utc))
     duracion = (ahora() - primera).total_seconds() / 60
     with _EVENTOS["lock"]:  # varias entidades a la vez, o un tercero común (RENIEC, Visa…): evento sistémico
         otras = sum(1 for k, e in _EVENTOS["abiertos"].items() if k != clave and k.startswith("quejas|")
@@ -5378,6 +5391,9 @@ def evaluar_caida_en_vivo(b):
         impacto = "Medio"
     else:
         impacto = "Medio" if amplio and duracion > 60 else "Bajo"
+    orden_imp = ["Bajo", "Medio", "Medio-alto", "Alto"]
+    if sigue and cerrado.get("impacto") in orden_imp and orden_imp.index(cerrado["impacto"]) > orden_imp.index(impacto):
+        impacto = cerrado["impacto"]  # la falla que continúa conserva el impacto que tenía antes del cierre
     certeza = "confirmada" if oficial else "corroborada" if prensa or len(redes) >= 2 else "usuarios"
     nivel = MATRIZ_INTERRUPCION[impacto][certeza]
     detalle = (f"Impacto {impacto.lower()} ({'servicio crítico' if critico else 'servicio secundario'}"
@@ -5389,7 +5405,7 @@ def evaluar_caida_en_vivo(b):
     if not ev:
         if not nivel:
             return
-        reabre = _reabre_caso(cerrado, t, cfg)
+        reabre = _reabre_caso(cerrado, t, cfg) or bool(sigue)
         with _EVENTOS["lock"]:
             if reabre:
                 _EVENTOS["cerrados"].pop(clave, None)
@@ -5399,8 +5415,12 @@ def evaluar_caida_en_vivo(b):
         if reabre:
             with _db_lock, db() as con:
                 con.execute("UPDATE casos SET estado = 'abierto', cierre = NULL, cierre_motivo = NULL WHERE id = ?", (cerrado["caso"],))
-            estado, antes = "Reaparece", "Resuelto"
-            if cerrado.get("restablecido"):
+            estado, antes = ("Sigue", "Resuelto") if sigue and not (amplio or oficial) else ("Reaparece", "Resuelto")
+            if sigue and not (amplio or oficial):
+                tit = re.split(r"\.\s|\s[-–|]\s", sigue[-1]["texto"] or "", maxsplit=1)[0][:160]
+                detalle += (f"\nSe había dado por resuelto hace {_duracion(t - cerrado['cerrado'])} por falta de quejas, "
+                            f"pero la prensa informa que la falla continúa: «{tit}» ({sigue[-1]['autor'] or sigue[-1]['fuente']}).")
+            elif cerrado.get("restablecido"):
                 detalle += (f"\nVuelve {_duracion(t - cerrado['restablecido'])} después del restablecimiento comunicado "
                             f"({datetime.fromtimestamp(cerrado['restablecido'], LIMA):%H:%M}): mismo caso.")
         else:
