@@ -4157,7 +4157,7 @@ def enviar_notificacion(titulo, mensaje, prioridad="high", etiquetas="rotating_l
             base = _url_panel() + "api/aviso/valorar"
             h["Actions"] = "; ".join(
                 f"http, {txt}, {base}?r={ref}&u={u}&f={_firma_aviso(ref, u)}, method=POST, headers.X-Monitor=1, clear=true"
-                for txt, u in (("Útil", "1"), ("No útil", "0")))
+                for txt, u in (("Sirve", "1"), ("No sirve", "0")))  # solo ASCII: ntfy rechaza (400) tildes en esta cabecera
         token = os.environ.get("NOTIFY_NTFY_TOKEN", "").strip()  # cuenta de ntfy (necesaria para la copia por correo)
         if re.fullmatch(r"tk_[A-Za-z0-9]{20,64}", token):
             h["Authorization"] = f"Bearer {token}"
@@ -14498,6 +14498,22 @@ def intel_resumen_texto(ref=None, con=None):
                 kev_inv.append((t, cambio))
             else:
                 elegidos.append((t, cambio))
+        # sin repetir: un mismo aviso (CVE-…, AVaa-nnnn) que entró por dos fuentes, o una CVE que ya tiene su propia línea,
+        # va una sola vez (dic. 2026: el aviso AV26-1256 de Fortinet y la CVE de Cisco ASA salían dos veces)
+        def _ids(t):
+            return set(re.findall(r"CVE-\d{4}-\d+|AV\d{2}-\d+", f"{t['titulo'] or ''} {t['titulo_es'] or ''} {t['resumen'] or ''}"))
+        elegidos.sort(key=lambda e: (-(e[0]["puntaje"] or 0), not e[0]["resumen"]))
+        vistos, unicos, repetidos = set(), [], []  # los repetidos se marcan como avisados: no reaparecen mañana solos
+        for t, cambio in elegidos:
+            ids = _ids(t)
+            if ids & vistos:
+                repetidos.append((t, cambio))
+                continue
+            vistos |= ids
+            unicos.append((t, cambio))
+        elegidos = unicos
+        repetidos += [(t, c_) for t, c_ in kev_inv if _ids(t) & vistos]
+        kev_inv = [(t, c_) for t, c_ in kev_inv if not (_ids(t) & vistos)]
         if not elegidos and not kev_inv:
             return None, [], None
         lineas, nivel_max = [], "Leve"
@@ -14534,7 +14550,7 @@ def intel_resumen_texto(ref=None, con=None):
             i = max(range(len(lineas)), key=lambda k: len(lineas[k]))
             lineas[i] = lineas[i][:len(lineas[i]) - 60].rsplit(" ", 1)[0] + "…"
             texto = cab + "\n" + "\n".join(x for x in lineas if x)
-        return texto[:INTEL_MAX_CARACTERES + 200], elegidos[:INTEL_MAX_TEMAS_AVISO] + kev_inv, nivel_max
+        return texto[:INTEL_MAX_CARACTERES + 200], elegidos[:INTEL_MAX_TEMAS_AVISO] + kev_inv + repetidos, nivel_max
     if con is not None:
         return _hacer(con)
     with _db_lock, db() as c:
