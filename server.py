@@ -1281,11 +1281,20 @@ def _rss_items(xml_bytes):
     return ET.fromstring(xml_bytes).iter("item")
 
 
+_GN_429 = [0.0]  # última vez que Google News limitó al monitor de quejas: la inteligencia ciber le cede el turno
+
+
 def _google_news(terminos, periodo):
     url = "https://news.google.com/rss/search?" + urllib.parse.urlencode(
         {"q": f"({terminos}) {periodo}", "hl": "es-419", "gl": "PE", "ceid": "PE:es-419"})
     out = []
-    for item in _rss_items(http_get(url)):
+    try:
+        cuerpo = http_get(url)
+    except urllib.error.HTTPError as e:
+        if e.code == 429:
+            _GN_429[0] = time.time()
+        raise
+    for item in _rss_items(cuerpo):
         link = item.findtext("link", "")
         out.append({"id": "news:" + link, "fuente": "Noticias", "tipo": "noticia",
                     "autor": item.findtext("source", "") or urllib.parse.urlparse(link).netloc,
@@ -13813,6 +13822,8 @@ def intel_ciclo(forzar=False, solo=None, ref=None):
             continue
         if not forzar and not _intel_debe(f):
             continue
+        if f.get("formato") in ("google", "google_vigilados") and time.time() - _GN_429[0] < 3600 and not forzar:
+            continue  # Google News limitó al monitor de quejas hace menos de 1 h: tiene prioridad
         if f.get("formato") == "google" and time.time() - _INTEL_GN_ULTIMA[0] < INTEL_ESPERA_GN:
             if forzar:
                 time.sleep(INTEL_ESPERA_GN - (time.time() - _INTEL_GN_ULTIMA[0]))
@@ -14402,17 +14413,37 @@ def _intel_cambio(t):
 
 
 def _intel_frase(t, max_car=150, con=None):
-    """Una frase del tema para el aviso: el resumen (IA) o el primer párrafo de su mejor ítem."""
+    """Una frase del tema para el aviso: el resumen (IA) o, sin IA, el texto del ítem que dio el título al tema (no el de
+    otro ítem del grupo: dic. 2026, «Europol…» salía con el texto de un aviso de CISA). En un tema vigilado, el titular
+    más reciente que lo nombra, o el trozo del texto donde aparece."""
     txt = t["resumen"]
     if not txt:
-        q = "SELECT texto FROM intel_items WHERE tema = ? ORDER BY nivel ASC, puntaje DESC LIMIT 1"
+        q = "SELECT titulo, texto FROM intel_items WHERE tema = ? ORDER BY fecha DESC LIMIT 30"
         if con is not None:
-            r = con.execute(q, (t["id"],)).fetchone()
+            filas = con.execute(q, (t["id"],)).fetchall()
         else:
             with _db_lock, db() as c:
-                r = c.execute(q, (t["id"],)).fetchone()
-        txt = (r[0] if r else "") or ""
-    txt = re.sub(r"\s+", " ", txt).strip()
+                filas = c.execute(q, (t["id"],)).fetchall()
+        txt = ""
+        if filas and t["vigilado"]:
+            nombre = normalizar(t["titulo"] or "")
+            r = next((f for f in filas if nombre and nombre in normalizar(f[0] or "")), None)
+            if r:
+                txt = r[0]
+            else:
+                for f in filas:
+                    tx = f[1] or ""
+                    i = normalizar(tx).find(nombre) if nombre else -1
+                    if i >= 0:
+                        txt = "…" + tx[max(0, i - 60):i + 120].strip()
+                        break
+        elif filas:
+            r = max(filas, key=lambda f: _similar(f[0] or "", t["titulo"] or ""))
+            txt = r[1] or ""
+            if INTEL_RESUMEN_PERIODICO.search(txt[:200]) or INTEL_MARKETING.search(txt[:200]) or \
+                    re.search(r"for the latest|please (download|read|see)|click here|read more", txt[:200], re.I):
+                txt = ""
+    txt = re.sub(r"\s+", " ", txt or "").strip()
     return (txt[:max_car].rsplit(" ", 1)[0] + "…") if len(txt) > max_car else txt
 
 
@@ -14437,20 +14468,49 @@ def intel_resumen_texto(ref=None, con=None):
         temas = [dict(r) for r in c.execute(
             "SELECT * FROM intel_temas WHERE estado != 'archivado' AND COALESCE(valoracion, '') != 'irrelevante' AND ultima >= ? AND ultima <= ? "
             "ORDER BY puntaje DESC, ultima DESC", (iso(ref - timedelta(hours=40)), iso(ref + timedelta(hours=1))))]
-        elegidos = []
+        elegidos, kev_inv = [], []
         for t in temas:
-            if not ((t["puntaje"] >= p["umbral_resumen"] and t["tipo"] != "otro") or (t["vigilado"] and t["puntaje"] > 0)):
+            h = _intel_huella(t)
+            # explotada (KEV) en un producto del inventario: siempre se avisa, aunque no llegue al umbral; van todas en una línea
+            kev_en_inventario = t["tipo"] == "vulnerabilidad" and h["kev"] and h["inv"] and not t["vigilado"]
+            if not ((t["puntaje"] >= p["umbral_resumen"] and t["tipo"] != "otro") or (t["vigilado"] and t["puntaje"] > 0)
+                    or kev_en_inventario):
                 continue
+            if not t["vigilado"]:
+                # ruido visto con datos reales (dic. 2026): boletines periódicos, notas de autoridades sin amenaza (Europol
+                # sobre lavado) y avisos de parches que no tocan el inventario, ni están explotados, ni son de Perú o un
+                # vecino. Siguen en la pestaña Inteligencia y en el resumen semanal.
+                tit = f"{t['titulo'] or ''} {t['titulo_es'] or ''}"
+                if INTEL_RESUMEN_PERIODICO.search(tit):
+                    continue
+                if t["tipo"] in ("aviso_autoridad", "incidente_referencia", "otro") and not (
+                        INTEL_CIBER.search(f"{tit} {t['resumen'] or ''}") or INTEL_AMENAZA.search(tit) or INTEL_INCIDENTE.search(tit)):
+                    continue
+                if t["tipo"] == "vulnerabilidad" and not (h["kev"] or h["inv"] or h["cercano"]):
+                    continue
             # un tema vigilado sin ítems en el período no trae novedades
             if t["vigilado"] and not c.execute("SELECT 1 FROM intel_items WHERE tema = ? AND fecha >= ?", (t["id"], iso(ref - timedelta(hours=40)))).fetchone():
                 continue
             cambio = _intel_cambio(t)
             if cambio == "":
                 continue  # ya avisado, sin cambio material
-            elegidos.append((t, cambio))
-        if not elegidos:
+            if kev_en_inventario and t["puntaje"] < p["umbral_resumen"]:
+                kev_inv.append((t, cambio))
+            else:
+                elegidos.append((t, cambio))
+        if not elegidos and not kev_inv:
             return None, [], None
         lineas, nivel_max = [], "Leve"
+        if kev_inv:  # una sola línea: «parchear ya» con producto y CVE
+            nivel_max = "Grave"
+            por_prod = {}
+            for t, _ in kev_inv:
+                prod = (json.loads(t["meta"] or "{}").get("inventario") or ["?"])[0]
+                cve = re.search(r"CVE-\d{4}-\d+", t["titulo"] or "")
+                por_prod.setdefault(prod, []).append(cve.group(0) if cve else (t["titulo"] or "")[:40])
+            det = "; ".join(f"{k} ({', '.join(v[:3])}{'…' if len(v) > 3 else ''})" for k, v in list(por_prod.items())[:6])
+            lineas.append(f"🟠 ✔ Explotadas (KEV) en productos del inventario: {len(kev_inv)} — {det}"
+                          f"{' y otros' if len(por_prod) > 6 else ''}. → Revisar internamente (verificar parches)")
         for t, cambio in elegidos[:INTEL_MAX_TEMAS_AVISO]:
             nivel = _intel_nivel_tema(t)
             if _NIVEL_ORDEN.index(nivel) > _NIVEL_ORDEN.index(nivel_max):
@@ -14466,7 +14526,7 @@ def intel_resumen_texto(ref=None, con=None):
         if extra > 0:
             lineas.append(f"y {extra} más en el panel.")
         lineas.append(_intel_exposicion_peru(c, ref))
-        n = min(len(elegidos), INTEL_MAX_TEMAS_AVISO) + max(extra, 0)
+        n = min(len(elegidos), INTEL_MAX_TEMAS_AVISO) + max(extra, 0) + len(kev_inv)
         cab = f"Inteligencia ciber · {ref.astimezone(LIMA):%d/%m} · {n} novedad{'es' if n != 1 else ''}"
         texto = cab + "\n" + "\n".join(x for x in lineas if x)
         # tope de ~1500 caracteres: se acortan las líneas más largas
@@ -14474,7 +14534,7 @@ def intel_resumen_texto(ref=None, con=None):
             i = max(range(len(lineas)), key=lambda k: len(lineas[k]))
             lineas[i] = lineas[i][:len(lineas[i]) - 60].rsplit(" ", 1)[0] + "…"
             texto = cab + "\n" + "\n".join(x for x in lineas if x)
-        return texto[:INTEL_MAX_CARACTERES + 200], elegidos[:INTEL_MAX_TEMAS_AVISO], nivel_max
+        return texto[:INTEL_MAX_CARACTERES + 200], elegidos[:INTEL_MAX_TEMAS_AVISO] + kev_inv, nivel_max
     if con is not None:
         return _hacer(con)
     with _db_lock, db() as c:
@@ -14585,7 +14645,9 @@ def intel_tarea_diaria(ref=None):
 
 
 # ---------------- MITRE ATT&CK (§5.6), IA por tema (§5.3 paso 4) y retroalimentación (§7) ----------------
-INTEL_IA_MAX_DIA = 40
+# tope diario de consultas de IA del módulo: el cupo gratuito de OpenRouter (50/día) es compartido con la clasificación de
+# quejas, que tiene prioridad (dic. 2026: se agotó). Con crédito cargado se puede subir en config: inteligencia.ia_max_dia
+INTEL_IA_MAX_DIA = 15
 _INTEL_IA_FALLA = [0.0]  # momento (time.time) hasta el cual no se reintenta la IA tras fallar todos los proveedores
 RUTA_ATTACK = os.path.join(BASE, "attack_catalogo.json")
 
@@ -14699,7 +14761,7 @@ def intel_ia_tema(tid, forzar=False):
         con.execute("CREATE TABLE IF NOT EXISTS marcas (clave TEXT PRIMARY KEY, valor TEXT)")
         usadas = int((con.execute("SELECT valor FROM marcas WHERE clave = ?", (hoy,)).fetchone() or ["0"])[0])
         t = con.execute("SELECT * FROM intel_temas WHERE id = ?", (tid,)).fetchone()
-        if not t or (usadas >= INTEL_IA_MAX_DIA and not forzar):
+        if not t or (usadas >= CONFIG.get("inteligencia", {}).get("ia_max_dia", INTEL_IA_MAX_DIA) and not forzar):
             return None
         items = [dict(r) for r in con.execute("SELECT titulo, texto, medio, fuente, nivel, fecha FROM intel_items WHERE tema = ? "
                                               "ORDER BY nivel ASC, puntaje DESC LIMIT 5", (tid,))]
