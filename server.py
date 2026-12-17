@@ -12814,10 +12814,32 @@ _INTEL_FUENTES_TABLA = [
 for _pais in ("CL", "CO", "EC", "BO", "BR", "AR", "MX", "ES"):
     _INTEL_FUENTES_TABLA.append((f"rwl_{_pais.lower()}", f"ransomware.live · {_pais}", "rwl", f"https://api.ransomware.live/v2/countryvictims/{_pais}",
                                  4, "vecino" if _pais != "ES" else "referencia", "en", 360, {"pais": _pais}))
+# Fase 8 (§16): foros y comunidades abiertas, señales tempranas de herramientas y exploits, y una consulta por cada familia de amenaza
+_INTEL_FUENTES_TABLA += [
+    ("lobsters", "Lobsters · seguridad", "rss", "https://lobste.rs/t/security.rss", 4, "global", "en", 360, {"filtro": "ciber"}),
+    ("exploitdb", "Exploit-DB · exploits públicos", "rss", "https://www.exploit-db.com/rss.xml", 4, "global", "en", 360, {"filtro": "inventario"}),
+    ("gh_ofensivo", "GitHub · repositorios ofensivos nuevos", "github", "https://api.github.com/search/repositories", 4, "global", "en", 480, {}),
+    ("gh_malware", "GitHub Advisories · paquetes maliciosos", "ghadv", "https://api.github.com/advisories?type=malware&per_page=30", 3, "global", "en", 480, {}),
+    ("gn_informes", "Google News · informes anuales de referencia", "google",
+     _gn('("Verizon DBIR" OR "ENISA Threat Landscape" OR "Digital Defense Report" OR "M-Trends" OR "Global Threat Report" OR "Cost of a Data Breach" OR '
+         '"Global Cybersecurity Outlook" OR "Panorama de Amenazas") when:14d', "en-US", "US", "US:en"), 4, "global", "en", 720, {"consulta": "informes"}),
+    ("gn_hacktivismo", "Google News · hacktivismo y DDoS contra bancos", "google", _gn("hacktivistas DDoS ataque bancos OR gobierno when:7d"), 4, "vecino", "es", 360, {"consulta": "hacktivismo"}),
+    ("gn_foros", "Google News · venta de accesos y datos de bancos", "google", _gn('"initial access" OR "venta de accesos" OR "dark web" banco Latinoamérica when:14d'), 4, "vecino", "es", 480, {"consulta": "foros"}),
+    ("gn_deepfake", "Google News · deepfakes e identidades sintéticas en banca", "google", _gn("deepfake fraude bancos identidad sintética when:14d", "en-US", "US", "US:en"), 4, "global", "en", 480, {"consulta": "deepfake"}),
+    ("gn_pagos", "Google News · cajeros, SWIFT y redes de pago", "google", _gn("jackpotting OR skimming OR SWIFT OR carding ataque bancos when:14d", "en-US", "US", "US:en"), 4, "global", "en", 480, {"consulta": "pagos"}),
+    ("gn_cripto", "Google News · robos a exchanges y cripto", "google", _gn("crypto exchange hack OR drainer OR laundering when:7d", "en-US", "US", "US:en"), 4, "global", "en", 480, {"consulta": "cripto"}),
+    ("gn_cuantica", "Google News · criptografía poscuántica y regulación", "google", _gn("post-quantum cryptography banks OR DORA OR NIS2 when:30d", "en-US", "US", "US:en"), 4, "referencia", "en", 720, {"consulta": "cuantica"}),
+    ("gn_desinfo", "Google News · rumores y retiros masivos en bancos", "google", _gn("rumor banco retiros masivos OR corrida bancaria redes sociales when:14d"), 4, "vecino", "es", 480, {"consulta": "desinfo"}),
+    ("gn_interno", "Google News · amenaza interna en bancos", "google", _gn("insider threat bank employee data theft OR colusión empleados banco fraude when:14d", "en-US", "US", "US:en"), 4, "global", "en", 720, {"consulta": "interno"}),
+    ("gn_estado_nacion", "Google News · grupos de Estados contra el sector financiero", "google", _gn("Lazarus OR \"North Korea\" bank hack OR crypto theft when:14d", "en-US", "US", "US:en"), 4, "global", "en", 480, {"consulta": "estado"}),
+]
+
 INTEL_FUENTES = [{"id": t[0], "nombre": t[1], "formato": t[2], "url": t[3], "nivel": t[4], "region": t[5], "idioma": t[6],
                   "cada_min": t[7], **t[8]} for t in _INTEL_FUENTES_TABLA]
 del _INTEL_FUENTES_TABLA
 CONFIG.setdefault("inteligencia", {}).setdefault("fuentes", INTEL_FUENTES)
+CONFIG["inteligencia"].setdefault("semanal", False)  # resumen semanal y panorama mensual: se activan tras revisarlos
+CONFIG["inteligencia"].setdefault("mensual", False)
 CONFIG["inteligencia"].setdefault("inmediato", True)  # aviso inmediato (§8): decisión del analista, 16/12/2026
 
 
@@ -13398,6 +13420,53 @@ _INTEL_LECTORES = {"rss": intel_leer_rss, "kev": intel_leer_kev, "euvd": intel_l
                    "malwarebazaar": intel_leer_malwarebazaar, "x": intel_leer_x}
 
 
+# ---------------- Fase 8: GitHub (señales tempranas) y avisos de paquetes maliciosos ----------------
+
+INTEL_GITHUB_TEMAS = ("red-team", "c2", "offensive-security", "phishing", "llm-agent", "android-malware")
+_GH_ULTIMA = [0.0]
+
+
+def intel_leer_github(f, est):
+    """Repositorios ofensivos nuevos (últimos 7 días) con muchas estrellas (§16.2). Sin token: 10 consultas por minuto, se espacian 8 s;
+    cada pasada usa una consulta por tema y solo registra repositorios con ≥ 100 estrellas."""
+    desde = f"{ahora() - timedelta(days=7):%Y-%m-%d}"
+    out = []
+    for tema in INTEL_GITHUB_TEMAS:
+        espera = 8 - (time.time() - _GH_ULTIMA[0])
+        if espera > 0:
+            time.sleep(espera)
+        _GH_ULTIMA[0] = time.time()
+        url = f["url"] + "?" + urllib.parse.urlencode({"q": f"topic:{tema} created:>{desde}", "sort": "stars", "order": "desc", "per_page": 10})
+        codigo, cuerpo, cab, _ = _intel_get(url, {"Accept": "application/vnd.github+json"})
+        if codigo != 200:
+            continue
+        for r in json.loads(cuerpo.decode("utf-8", "replace")).get("items", []):
+            if r.get("stargazers_count", 0) < 100 or r.get("fork"):
+                continue
+            desc = (r.get("description") or "")[:300]
+            out.append(_intel_item(f, r["html_url"], f"Repositorio ofensivo nuevo: {r['full_name']} ({r['stargazers_count']} estrellas) — {desc}",
+                                   f"{desc} Temas: {', '.join(r.get('topics', [])[:10])}.", r.get("created_at"), "GitHub",
+                                   id_base="gh|" + r["full_name"].lower(), estrellas=r["stargazers_count"], tipo="herramienta"))
+        del cuerpo
+    return out
+
+
+def intel_leer_ghadv(f, est):
+    """Avisos de GitHub tipo «malware» (paquetes npm/PyPI maliciosos): cadena de suministro de desarrollo."""
+    codigo, cuerpo, cab, _ = _intel_get(f["url"], {"Accept": "application/vnd.github+json"})
+    if codigo != 200:
+        raise RuntimeError(f"HTTP {codigo}")
+    out = []
+    for a in json.loads(cuerpo.decode("utf-8", "replace")):
+        pk = ", ".join(sorted({(v.get("package") or {}).get("name", "") for v in a.get("vulnerabilities", []) if v.get("package")}))[:120]
+        out.append(_intel_item(f, a.get("html_url") or a.get("url", ""), f"Paquete malicioso: {a.get('summary', '')[:150]} ({pk})", a.get("description", "")[:1500],
+                               a.get("published_at"), "GitHub Advisory", id_base="ghadv|" + str(a.get("ghsa_id")), tipo="campana"))
+    return out
+
+
+_INTEL_LECTORES.update({"github": intel_leer_github, "ghadv": intel_leer_ghadv})
+
+
 # ---------------- Almacenamiento ----------------
 
 def _id_item(it):
@@ -13612,6 +13681,7 @@ def trabajador_inteligencia():
                 _intel_vigilar_salud()
                 intel_tarea_diaria()
                 terceros_paso()
+                intel_tendencias_enviar()
                 if time.time() - ultima_depuracion > 6 * 3600:
                     ultima_depuracion = time.time()
                     intel_depurar()
@@ -15042,6 +15112,146 @@ def terceros_paso():
                 ESTADO.setdefault("terceros", {})["prensa_" + t["id"]] = {"ok": True, "n": terceros_leer_prensa(t), "ultima": iso(ahora())}
             except Exception as ex:
                 ESTADO.setdefault("terceros", {})["prensa_" + t["id"]] = {"ok": False, "error": f"{type(ex).__name__}: {ex}"[:150], "ultima": iso(ahora())}
+
+
+
+# ---------------- Tendencias (§16.3): resumen semanal y panorama mensual ----------------
+
+def _intel_conteo_familias(con, desde, hasta):
+    """Temas (con puntaje ≥ umbral_tema) que aparecen en el periodo, por familia."""
+    u = _intel_p()["umbral_tema"]
+    c = {f: 0 for f in INTEL_FAMILIAS}
+    for (fam,) in con.execute("SELECT familia FROM intel_temas WHERE primera >= ? AND primera < ? AND puntaje >= ?", (iso(desde), iso(hasta), u)):
+        for f in json.loads(fam or "[]"):
+            if f in c:
+                c[f] += 1
+    return c
+
+
+def _intel_variacion(act, ant, minimo=2):
+    sube = sorted(((f, act[f], ant[f]) for f in act if act[f] - ant[f] >= minimo), key=lambda x: x[2] - x[1])
+    baja = sorted(((f, act[f], ant[f]) for f in act if ant[f] - act[f] >= minimo), key=lambda x: x[1] - x[2])
+    return sube, baja
+
+
+def _fam(f):
+    return f.replace("_", " ")
+
+
+def intel_resumen_semanal(ref=None):
+    """Texto del resumen semanal (lunes 08:00): familias en aumento, técnicas en aumento, temas mayores y zonas ciegas. Ver §16.3."""
+    ref = ref or ahora()
+    hoy = ref.astimezone(LIMA)
+    with _db_lock, db() as con:
+        _tabla_intel(con)
+        a, b, c = ref - timedelta(days=7), ref - timedelta(days=14), ref - timedelta(days=30)
+        act, ant = _intel_conteo_familias(con, a, ref), _intel_conteo_familias(con, b, a)
+        sube, baja = _intel_variacion(act, ant, 1)
+        top = [dict(r) for r in con.execute("SELECT * FROM intel_temas WHERE primera >= ? AND puntaje >= ? ORDER BY puntaje DESC LIMIT 5",
+                                            (iso(a), _intel_p()["umbral_resumen"]))]
+        tec_act, tec_ant = {}, {}
+        for (m_, ult) in con.execute("SELECT meta, primera FROM intel_temas WHERE primera >= ? AND puntaje >= ?", (iso(b), _intel_p()["umbral_tema"])):
+            for x in json.loads(m_ or "{}").get("tecnicas", []):
+                (tec_act if ult >= iso(a) else tec_ant)[x] = (tec_act if ult >= iso(a) else tec_ant).get(x, 0) + 1
+        nombres = {r[0]: r[1] for r in con.execute("SELECT id, nombre FROM attack_catalogo WHERE id IN (%s)" % ",".join("?" * len(tec_act)), list(tec_act))} if tec_act else {}
+        c30 = _intel_conteo_familias(con, c, ref)
+        n_items = con.execute("SELECT COUNT(*) FROM intel_items WHERE fecha >= ? AND tipo != 'descartado'", (iso(a),)).fetchone()[0]
+        n_temas = con.execute("SELECT COUNT(*) FROM intel_temas WHERE primera >= ? AND puntaje >= ?", (iso(a), _intel_p()["umbral_tema"])).fetchone()[0]
+    L = [f"Inteligencia ciber · semana del {(hoy - timedelta(days=7)):%d/%m} al {hoy:%d/%m} · {n_temas} temas, {n_items} publicaciones"]
+    if sube:
+        L.append("Al alza: " + "; ".join(f"{_fam(f)} ({x} vs {y})" for f, x, y in sube[:4]) + ".")
+    if baja:
+        L.append("A la baja: " + "; ".join(f"{_fam(f)} ({x} vs {y})" for f, x, y in baja[:3]) + ".")
+    tec = sorted(((t, n) for t, n in tec_act.items() if n > tec_ant.get(t, 0)), key=lambda x: -x[1])[:3]
+    if tec:
+        L.append("Técnicas ATT&CK al alza: " + "; ".join(f"{t} {nombres.get(t, '')}".strip() for t, _ in tec) + ".")
+    for t in top[:4]:
+        L.append(f"{CONFIANZA_SIMBOLO.get(t['confianza'], '△')} {(t['titulo_es'] or t['titulo'])[:100]} → {t['accion_sbs']}")
+    ciegas = [f for f, n in c30.items() if n == 0]
+    if ciegas:
+        L.append("Sin novedades en 30 días (revisar fuentes): " + ", ".join(_fam(f) for f in ciegas[:6]) + ".")
+    return "\n".join(L)[:INTEL_MAX_CARACTERES + 300]
+
+
+def intel_panorama_mensual(ref=None):
+    """Panorama del mes anterior (primer día hábil): familias, herramientas nuevas, incidentes de referencia, vulnerabilidades vigentes del
+    inventario, terceros con más incidentes y temas sugeridos para la agenda de supervisión (§16.3). Texto estructurado."""
+    ref = ref or ahora()
+    fin = ref.astimezone(LIMA).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    ini = (fin - timedelta(days=1)).replace(day=1)
+    ini_ant = (ini - timedelta(days=1)).replace(day=1)
+    fin_u, ini_u, ant_u = fin.astimezone(timezone.utc), ini.astimezone(timezone.utc), ini_ant.astimezone(timezone.utc)
+    u = _intel_p()["umbral_tema"]
+    with _db_lock, db() as con:
+        _tabla_intel(con); _tabla_terceros(con)
+        act, ant = _intel_conteo_familias(con, ini_u, fin_u), _intel_conteo_familias(con, ant_u, ini_u)
+        sube, baja = _intel_variacion(act, ant, 1)
+        nuevas = [r[0] for r in con.execute("SELECT titulo FROM intel_temas WHERE tipo = 'herramienta' AND primera >= ? AND primera < ? AND puntaje >= ? "
+                                            "ORDER BY puntaje DESC LIMIT 5", (iso(ini_u), iso(fin_u), u))]
+        refer = [r[0] for r in con.execute("SELECT titulo FROM intel_temas WHERE tipo = 'incidente_referencia' AND primera >= ? AND primera < ? AND puntaje >= ? "
+                                           "ORDER BY puntaje DESC LIMIT 5", (iso(ini_u), iso(fin_u), u))]
+        vigentes = [dict(r) for r in con.execute("SELECT titulo, meta FROM intel_temas WHERE tipo = 'vulnerabilidad' AND estado != 'archivado' AND puntaje >= ? "
+                                                 "ORDER BY puntaje DESC LIMIT 40", (_intel_p()["umbral_resumen"],))]
+        vigentes = [v["titulo"] for v in vigentes if json.loads(v["meta"] or "{}").get("inventario") and json.loads(v["meta"] or "{}").get("explotada")][:5]
+        terc = con.execute("SELECT tercero, COUNT(*) n FROM terceros_incidentes WHERE inicio >= ? AND inicio < ? AND siembra = 0 GROUP BY tercero ORDER BY n DESC LIMIT 3",
+                           (iso(ini_u), iso(fin_u))).fetchall()
+        sup = [r[0] for r in con.execute("SELECT titulo FROM intel_items WHERE fecha >= ? AND fecha < ? AND extra LIKE '%\"supervisor\": true%' ORDER BY nivel, fecha DESC LIMIT 4",
+                                         (iso(ini_u), iso(fin_u)))]
+        tecn = {}
+        for (m_,) in con.execute("SELECT meta FROM intel_temas WHERE primera >= ? AND primera < ? AND puntaje >= ?", (iso(ini_u), iso(fin_u), u)):
+            for x in json.loads(m_ or "{}").get("tecnicas", []):
+                tecn[x] = tecn.get(x, 0) + 1
+    meses = ["", "enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"]
+    L = [f"Panorama de ciberamenazas · {meses[ini.month]} de {ini.year}", ""]
+    L.append("1. Familias en aumento: " + ("; ".join(f"{_fam(f)} ({x} vs {y})" for f, x, y in sube[:5]) or "sin variaciones relevantes") + ".")
+    L.append("   Familias en baja: " + ("; ".join(f"{_fam(f)} ({x} vs {y})" for f, x, y in baja[:4]) or "ninguna destacada") + ".")
+    L.append("2. Herramientas y técnicas nuevas: " + ("; ".join(n[:70] for n in nuevas) or "ninguna nueva") +
+             (". Técnicas más citadas: " + ", ".join(t for t, _ in sorted(tecn.items(), key=lambda x: -x[1])[:5]) if tecn else "") + ".")
+    L.append("3. Incidentes de referencia (región y países de referencia): " + ("; ".join(n[:80] for n in refer) or "ninguno relevante") + ".")
+    L.append("4. Vulnerabilidades críticas aún vigentes del inventario: " + ("; ".join(n[:70] for n in vigentes) or "ninguna") + ".")
+    L.append("5. Terceros con más incidentes: " + ("; ".join(f"{_terc_nombre(r['tercero'])} ({r['n']})" for r in terc) or "sin incidentes registrados") + ".")
+    L.append("6. Lo que pidieron los supervisores pares: " + ("; ".join(s[:80] for s in sup) or "sin comunicaciones destacadas") + ".")
+    L.append("7. Temas sugeridos para la agenda de supervisión (borrador: el analista los revisa antes de circular):")
+    for f, x, y in sube[:3]:
+        L.append(f"   - Revisar el estado de controles frente a {_fam(f)} (aumentó de {y} a {x} temas).")
+    for v in vigentes[:2]:
+        L.append(f"   - Verificar la remediación en las entidades de: {v[:80]}.")
+    for r in terc[:1]:
+        L.append(f"   - Consultar a las entidades su dependencia de {_terc_nombre(r['tercero'])} y sus planes de contingencia.")
+    if len(L) < 9:
+        L.append("   - Sin temas nuevos que destacar este mes.")
+    return "\n".join(L)
+
+
+def intel_tendencias_enviar(ref=None):
+    """Lunes 08:00 (Lima): resumen semanal. Primer día hábil del mes 08:00: panorama mensual. Ambos desactivados hasta que Adrián los apruebe."""
+    ref = ref or ahora()
+    lima = ref.astimezone(LIMA)
+    if lima.hour < 8 or not _hay_canal_aviso():
+        return
+    cfg = _cfg_intel()
+    with _db_lock, db() as con:
+        con.execute("CREATE TABLE IF NOT EXISTS marcas (clave TEXT PRIMARY KEY, valor TEXT)")
+        def ya(k):
+            return con.execute("SELECT 1 FROM marcas WHERE clave = ?", (k,)).fetchone()
+        sem = f"intel_semanal|{lima:%G-W%V}"
+        mes = f"intel_mensual|{lima:%Y-%m}"
+        hace_semanal = cfg.get("semanal", False) and lima.weekday() == 0 and not ya(sem)
+        primer_habil = lima.day <= 3 and lima.weekday() < 5 and not any(
+            (lima.replace(day=d).weekday() < 5) for d in range(1, lima.day))
+        hace_mensual = cfg.get("mensual", False) and primer_habil and not ya(mes)
+    if hace_semanal:
+        txt = intel_resumen_semanal(ref)
+        enviar_notificacion("Inteligencia ciber · resumen semanal", txt, prioridad="default", etiquetas="bar_chart", tipo="Inteligencia", nivel="Medio",
+                            url=_url_panel() + "#inteligencia")
+        with _db_lock, db() as con:
+            con.execute("INSERT OR REPLACE INTO marcas VALUES (?, ?)", (sem, iso(ahora())))
+    if hace_mensual:
+        txt = intel_panorama_mensual(ref)
+        enviar_notificacion("Inteligencia ciber · panorama mensual", txt[:1200] + ("…\nTexto completo en el panel." if len(txt) > 1200 else ""),
+                            prioridad="default", etiquetas="bar_chart", tipo="Inteligencia", nivel="Medio", url=_url_panel() + "#inteligencia")
+        with _db_lock, db() as con:
+            con.execute("INSERT OR REPLACE INTO marcas VALUES (?, ?)", (mes, iso(ahora())))
 
 # ===== fin del módulo de inteligencia =====
 
