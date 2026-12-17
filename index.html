@@ -130,6 +130,14 @@ body[data-vista="sistema"] .grid .col{display:contents}
 .item.nuevo{animation:fl 3s}@keyframes fl{0%{background:color-mix(in srgb,var(--acc) 18%,transparent)}100%{background:transparent}}
 .meta{display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:12px;color:var(--muted);margin-bottom:3px}
 .chip{background:var(--chip);border-radius:999px;padding:1px 8px;font-size:11px;color:var(--ink2)}
+.cib-acc{font-size:12px;color:var(--ink2);text-decoration:none;margin-left:6px;white-space:nowrap}
+.cib-acc:hover{text-decoration:underline}
+.cib-duda{background:#fff3cd;color:#7a5a00;border-radius:999px;padding:1px 8px;font-size:11px;text-decoration:none;margin-left:6px;white-space:nowrap}
+.cib-hecho{font-size:11px;color:var(--ink2);margin-left:6px;white-space:nowrap}
+#cib-menu{position:absolute;z-index:50;background:var(--card,#fff);border:1px solid var(--line);border-radius:10px;box-shadow:0 6px 24px rgba(0,0,0,.15);padding:6px;min-width:260px;font-size:13px}
+#cib-menu button{display:block;width:100%;text-align:left;border:0;background:none;padding:6px 8px;border-radius:6px;cursor:pointer;color:inherit;font:inherit}
+#cib-menu button:hover{background:var(--chip)}
+#cib-menu .t{font-size:11px;color:var(--ink2);padding:6px 8px 2px;text-transform:uppercase;letter-spacing:.04em}
 .sent{font-size:11px;font-weight:600;padding:1px 7px;border-radius:4px;color:#fff}
 .s-positivo{background:var(--pos)}.s-neutro{background:var(--neu);color:#1a1a19}.s-negativo{background:var(--neg)}
 .sev{font-size:11px;font-weight:600;border:1px solid var(--line);border-radius:4px;padding:0 6px;color:var(--ink2)}
@@ -1217,6 +1225,22 @@ window.addEventListener('hashchange',()=>abrirVista(location.hash.slice(1),false
   const txt=()=>{b.textContent=fil.classList.contains('plegado')?'Más filtros ▾':'Menos filtros ▴'};txt();
   b.onclick=()=>{fil.classList.toggle('plegado');txt()}})();
 
+const MOTIVOS_CIBER=[['opinion','Opinión o comentario'],['fuera_sf','Incidente, pero fuera del sistema financiero'],
+  ['prevencion','Noticia de prevención, regulación o evento'],['repetida','Repetida (ya está listada)'],['otro','Otro motivo…']];
+async function valorarCiber(id,valor,nota){
+  const r=await fetch('/api/ciber/valorar',{method:'POST',headers:{'X-Monitor':'1','Content-Type':'application/json'},body:JSON.stringify({id,valor,nota})}).then(r=>r.json()).catch(e=>({error:String(e)}));
+  if(r.error){alert(r.error);return}cargarCiber()}
+function cerrarMenuCiber(){const m=$('#cib-menu');if(m)m.remove()}
+function menuCiber(ancla,id,valorada){cerrarMenuCiber();const m=document.createElement('div');m.id='cib-menu';
+  m.innerHTML=`<button data-v="relevante">✓ Relevante para el sistema financiero</button><div class="t">No relevante</div>`
+    +MOTIVOS_CIBER.map(([k,t])=>`<button data-v="${k}">${esc(t)}</button>`).join('')+(valorada?'<div class="t">—</div><button data-v="">↺ Quitar mi valoración</button>':'');
+  document.body.appendChild(m);const r=ancla.getBoundingClientRect();
+  m.style.top=(window.scrollY+r.bottom+4)+'px';m.style.left=Math.max(8,Math.min(window.scrollX+r.left,window.scrollX+innerWidth-m.offsetWidth-8))+'px';
+  m.onclick=async e=>{const b=e.target.closest('button');if(!b)return;let nota=null;
+    if(b.dataset.v==='otro'){nota=prompt('¿Por qué no es relevante? (opcional)');if(nota===null)return}
+    cerrarMenuCiber();await valorarCiber(id,b.dataset.v||null,nota)}}
+document.addEventListener('click',e=>{if(!e.target.closest('#cib-menu'))cerrarMenuCiber()});
+document.addEventListener('keydown',e=>{if(e.key==='Escape')cerrarMenuCiber()});
 async function cargarCiber(){
   try{const d=await fetch('/api/ciber').then(r=>r.json());const todas=d.alertas||[];
     // descartadas (por el analista o el filtro) y repetidas no cuentan ni se listan; quedan en «Ver descartadas»
@@ -1229,13 +1253,16 @@ async function cargarCiber(){
     const bd=$('#vista-ciber-n');bd.hidden=!h24.length;bd.textContent=h24.length;
     $('#ciber-resumen').innerHTML=h24.length?`<div class="alerta" role="button" tabindex="0">🛡️ <b>${h24.length} alerta${h24.length>1?'s':''} de ciberseguridad nueva${h24.length>1?'s':''}:</b> ${esc([...new Set(h24.map(x=>x.entidades.join(', ')||x.organizacion||x.sector))].slice(0,5).join(' · '))} — <u>ver</u></div>`:'';
     const cr=$('#ciber-resumen .alerta');if(cr){cr.onclick=()=>{abrirVista('ciber');window.scrollTo({top:0})};cr.onkeydown=e=>{if(e.key==='Enter')cr.onclick()}}
-    $('#ciber-n').textContent=`· ${n7} en 7 días · ${a.length} en 30 días`;
+    const nrev=(YO?.rol==='admin')?a.filter(x=>x.revisar).length:0;
+    $('#ciber-n').textContent=`· ${n7} en 7 días · ${a.length} en 30 días${nrev?` · ${nrev} por revisar`:''}`;
     // una fila por caso (lo del mismo tema junto); dentro, sus publicaciones
     const grupos=[];const porCaso={};
     a.forEach(x=>{const k=x.caso||x.id;if(!porCaso[k]){porCaso[k]={k,caso:x.caso,items:[]};grupos.push(porCaso[k])}porCaso[k].items.push(x)});
     const adm=YO?.rol==='admin';
-    const botones=x=>adm?` <span class="cib-val" data-id="${esc(x.id)}">${x.valoracion==='relevante'?'<span class="chip" style="border:1px solid var(--acc)">✓ incidente validado</span> <button data-v="">deshacer</button>':
-      '<button data-v="relevante" title="Es un ciberincidente real: el filtro lo usa como ejemplo">✓ Incidente</button> <button data-v="no_incidente" title="No es un ciberincidente (comentario, broma, noticia de prevención…): sale del caso y el filtro aprende">✗ No es incidente</button> <button data-v="repetida" title="Repite algo ya listado: se oculta">Repetida</button>'}</span>`:'';
+    // valorar es opcional: solo lo dudoso lo pide («¿Es relevante?»); lo demás lleva un enlace discreto por si está mal
+    const botones=x=>!adm?'':x.valoracion==='relevante'?`<span class="cib-hecho">✓ relevante · <a href="#" class="cib-abrir" data-id="${esc(x.id)}" data-val="1">cambiar</a></span>`:
+      x.revisar?`<a href="#" class="cib-abrir cib-duda" data-id="${esc(x.id)}" title="El monitor no está seguro de esta alerta: tu respuesta le enseña">¿Es relevante?</a>`:
+      `<a href="#" class="cib-abrir cib-acc" data-id="${esc(x.id)}" title="Solo si está mal clasificada">⋯</a>`;
     const fila=(x,extra)=>{const mon=x.entidades.length;const tit=(x.texto.split('\n')[0]||'').replace(/^\W+/,'').slice(0,160);const dom=x.sector==='Dominio que imita';
       return `<div style="padding:7px 0;border-top:1px solid var(--line)"><div style="font-size:13px">${dom?'<b style="color:var(--neg)">⚠ Posible phishing contra '+esc(x.entidades.join(', '))+':</b> <code>'+esc(x.organizacion)+'</code>':mon?'<b style="color:var(--neg)">● Monitoreada:</b> '+esc(x.entidades.join(', ')):'<b>'+esc(x.sector)+'</b>'}${x.organizacion&&!mon?' · '+esc(x.organizacion):''}${x.caso?` <span class="chip">${esc(x.caso)}</span>`:''}</div>
       <div class="sub" style="margin-top:2px">${esc(tit)}</div>
@@ -1245,12 +1272,11 @@ async function cargarCiber(){
     $('#ciber').innerHTML=(grupos.length?vis.map(g=>{const [x,...resto]=g.items;const ab=CIBER_ABIERTOS.has(g.k);
       const mas=resto.length?`<div class="sub" style="margin:4px 0 0 14px"><a href="#" data-abrir="${esc(g.k)}">${ab?'▾ ocultar':'▸'} ${resto.length} publicación${resto.length>1?'es':''} más del mismo caso</a></div>${ab?`<div style="margin-left:14px">${resto.map(y=>fila(y)).join('')}</div>`:''}`:'';
       return fila(x,mas)}).join(''):'<div class="sub">Sin alertas del sistema financiero peruano en los últimos 30 días.</div>')
-      +(desc.length?`<div class="sub" style="margin-top:8px"><a href="#" id="ciber-desc-tg">${CIBER_DESC?'▾ Ocultar':'▸ Ver'} descartadas (${desc.length})</a></div>${CIBER_DESC?desc.map(x=>`<div style="padding:6px 0;border-top:1px dashed var(--line)" class="sub"><s>${esc((x.texto.split('\n')[0]||'').slice(0,140))}</s><br>${esc(x.cuenta)} · ${x.valoracion==='repetida'?'repetida':x.valoracion==='no_incidente'?'no es incidente':'descartada por el filtro'}${x.motivo_valoracion?': '+esc(x.motivo_valoracion):''}${x.valorado_por&&x.valorado_por!=='monitor'?' ('+esc(x.valorado_por)+')':''}${adm?` <span class="cib-val" data-id="${esc(x.id)}"><button data-v="">↺ Restaurar</button>${x.valoracion==='descartada'?' <button data-v="no_incidente" title="Confirmar: el filtro aprende">✓ Confirmar</button>':''}</span>`:''}</div>`).join(''):''}`:'');
+      +(desc.length?`<div class="sub" style="margin-top:8px"><a href="#" id="ciber-desc-tg">${CIBER_DESC?'▾ Ocultar':'▸ Ver'} descartadas (${desc.length})</a></div>${CIBER_DESC?desc.map(x=>`<div style="padding:6px 0;border-top:1px dashed var(--line)" class="sub"><s>${esc((x.texto.split('\n')[0]||'').slice(0,140))}</s><br>${esc(x.cuenta)} · ${x.valoracion==='descartada'?'descartada por el filtro: ':''}${esc(x.motivo_valoracion||(x.valoracion==='repetida'?'repetida':'no relevante'))}${x.valorado_por&&x.valorado_por!=='monitor'?' ('+esc(x.valorado_por)+')':''}${adm?` <a href="#" class="cib-acc cib-directo" data-id="${esc(x.id)}" data-v="">↺ restaurar</a>`:''}</div>`).join(''):''}`:'');
     document.querySelectorAll('#ciber [data-abrir]').forEach(el=>el.onclick=e=>{e.preventDefault();const k=el.dataset.abrir;CIBER_ABIERTOS.has(k)?CIBER_ABIERTOS.delete(k):CIBER_ABIERTOS.add(k);cargarCiber()});
     const tg=$('#ciber-desc-tg');if(tg)tg.onclick=e=>{e.preventDefault();CIBER_DESC=!CIBER_DESC;cargarCiber()};
-    document.querySelectorAll('#ciber .cib-val button').forEach(bt=>bt.onclick=async()=>{const id=bt.closest('.cib-val').dataset.id;bt.disabled=true;
-      const r=await fetch('/api/ciber/valorar',{method:'POST',headers:{'X-Monitor':'1','Content-Type':'application/json'},body:JSON.stringify({id,valor:bt.dataset.v||null})}).then(r=>r.json()).catch(e=>({error:String(e)}));
-      if(r.error){alert(r.error);bt.disabled=false;return}cargarCiber()});
+    document.querySelectorAll('#ciber .cib-abrir').forEach(el=>el.onclick=e=>{e.preventDefault();e.stopPropagation();menuCiber(el,el.dataset.id,!!el.dataset.val)});
+    document.querySelectorAll('#ciber .cib-directo').forEach(el=>el.onclick=e=>{e.preventDefault();valorarCiber(el.dataset.id,el.dataset.v||null)});
     const inf=d.infostealers||[],vr=v=>v==null?'':v>0?` <span style="color:var(--neg);font-weight:600">▲${fmt(v)}</span>`:v<0?` ▼${fmt(-v)}`:'';
     $('#infost').innerHTML=inf.length?`<table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr><th style="text-align:left">Entidad</th><th style="text-align:right">Empleados</th><th style="text-align:right">Usuarios</th><th style="text-align:right">Terceros</th></tr></thead><tbody>${inf.map(x=>`<tr style="border-top:1px solid var(--line)" title="${esc(x.dominios.join(', '))} · ${esc(x.dia)}"><td>${esc(x.entidad)}</td><td style="text-align:right">${fmt(x.empleados)}${vr(x.var_empleados)}</td><td style="text-align:right">${fmt(x.usuarios)}${vr(x.var_usuarios)}</td><td style="text-align:right">${fmt(x.terceros)}</td></tr>`).join('')}</tbody></table>`:'<div class="sub">Primera lectura en curso…</div>';
     const e=d.estado||{},f=d.fuentes||{},NOM={ransomware_live:'ransomware.live',telegram:'Telegram',dominios:'dominios (crt.sh)',urlhaus:'URLhaus',threatfox:'ThreatFox',infostealers:'Hudson Rock',telegram_sesion:'Telegram (sesión CSIRT)',filtraciones:'Ransomlook (foros)',actores_x:'actores vigilados en X'};
@@ -1681,7 +1707,7 @@ async function abrirCaso(id){$('#caso').classList.add('on');$('#caso-cuerpo').in
     ${c.actualizado_por?`<b>Última gestión</b><span>${esc(c.actualizado_por)} · ${fh(c.actualizado)}</span>`:''}</div>
     <div class="gest"><b>Gestión</b> <select id="caso-gest" ${adm?'':'disabled'}>${Object.entries(d.gestiones).map(([k,v])=>`<option value="${k}" ${k===(c.gestion||'')?'selected':''}>${esc(v)}</option>`).join('')}</select>
       ${adm?`<button id="caso-estado">${c.estado==='abierto'?'Cerrar caso':'Reabrir caso'}</button>`:''}</div>
-    ${adm&&/^ciber\|/.test(c.clave||'')?`<div class="gest"><b>Valoración</b> <button id="caso-no-ciber" title="Marca todas sus alertas como «no es incidente», cierra el caso y el filtro aprende">✗ No es ciberincidente</button> <button id="caso-si-ciber" title="Confirma que es un ciberincidente real: el filtro lo usa como ejemplo">✓ Es ciberincidente</button></div>`:''}
+    ${adm&&/^ciber\|/.test(c.clave||'')?`<div class="gest"><b>Valoración</b> <select id="caso-val-ciber" title="Opcional: solo si el caso está mal clasificado"><option value="">Sin valorar (opcional)</option><option value="relevante">✓ Relevante para el sistema financiero</option><optgroup label="No relevante (se cierra y el filtro aprende)">${MOTIVOS_CIBER.filter(([k])=>k!=='repetida').map(([k,t])=>`<option value="${k}">${esc(t)}</option>`).join('')}</optgroup></select></div>`:''}
     ${adm&&c.estado==='abierto'?`<div class="gest"><b>Es el mismo evento que</b> <select id="caso-otro"><option value="">elige un caso abierto…</option></select><button id="caso-unir">Unir aquí</button></div>`:''}
     <div><b>Notas del analista</b><textarea id="caso-notas" ${adm?'':'disabled'} placeholder="Qué se hizo, a quién se requirió, número de reporte…">${esc(c.notas||'')}</textarea>
       ${adm?'<button class="pri" id="caso-guardar" style="margin-top:6px">Guardar gestión y notas</button>':''}</div>
@@ -1690,11 +1716,12 @@ async function abrirCaso(id){$('#caso').classList.add('on');$('#caso-cuerpo').in
       <div class="txt">${a.texto?repHTML(a.texto):''}</div></div>`).join('')||'<div class="sub">Sin avisos.</div>'}</div>`;
   if(adm){
     $('#caso-guardar').onclick=()=>gestionarCaso({gestion:$('#caso-gest').value,notas:$('#caso-notas').value});
-    ['no','si'].forEach(k=>{const b=$('#caso-'+k+'-ciber');if(b)b.onclick=async()=>{
-      if(k==='no'&&!confirm(`¿Marcar ${c.id} como «no es ciberincidente»? Se cierra y el filtro aprende a descartar publicaciones así.`))return;
-      const r=await fetch('/api/ciber/valorar-caso',{method:'POST',headers:{'X-Monitor':'1','Content-Type':'application/json'},body:JSON.stringify({id:c.id,valor:k==='no'?'no_incidente':'relevante',notas:$('#caso-notas').value})}).then(r=>r.json()).catch(e=>({error:String(e)}));
+    const sv=$('#caso-val-ciber');if(sv)sv.onchange=async()=>{const v=sv.value;if(!v)return;let nota=null;
+      if(v==='otro'){nota=prompt('¿Por qué no es relevante? (opcional)');if(nota===null){sv.value='';return}}
+      if(v!=='relevante'&&!confirm(`¿Marcar ${c.id} como no relevante (${sv.selectedOptions[0].text})? Se cierra y el filtro aprende.`)){sv.value='';return}
+      const r=await fetch('/api/ciber/valorar-caso',{method:'POST',headers:{'X-Monitor':'1','Content-Type':'application/json'},body:JSON.stringify({id:c.id,valor:v,nota,notas:$('#caso-notas').value})}).then(r=>r.json()).catch(e=>({error:String(e)}));
       if(r.error){$('#caso-msg').textContent='⚠ '+r.error;return}
-      await abrirCaso(c.id);$('#caso-msg').textContent=k==='no'?'✓ Marcado como no ciberincidente; el filtro aprende de esto.':'✓ Validado como ciberincidente.';cargarCasos();cargarCiber()}});
+      await abrirCaso(c.id);$('#caso-msg').textContent=v==='relevante'?'✓ Marcado como relevante.':'✓ Marcado como no relevante; el filtro aprende de esto.';cargarCasos();cargarCiber()};
     $('#caso-estado').onclick=()=>gestionarCaso({estado:c.estado==='abierto'?'cerrado':'abierto',notas:$('#caso-notas').value});
     if($('#caso-otro')){
       fetch('/api/casos?estado=abierto&dias=3650').then(r=>r.json()).then(l=>(l.casos||[]).filter(x=>x.id!==c.id).forEach(x=>$('#caso-otro').add(new Option(`${x.id} · ${x.entidad} · ${x.tema}`,x.id))));
