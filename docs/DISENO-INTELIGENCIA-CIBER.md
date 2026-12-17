@@ -513,7 +513,7 @@ Cada tema se clasifica en una o más familias (reglas + IA, §5.3). Sirve para m
 - Exploits públicos para CVE: Exploit-DB `https://www.exploit-db.com/rss.xml` y el índice comunitario de pruebas de concepto en GitHub (`nomi-sec/PoC-in-GitHub`): una CVE del inventario que **gana exploit público** sube de puntaje aunque aún no esté en KEV.
 - Paquetes maliciosos (cadena de suministro de desarrollo): OSV.dev (`https://api.osv.dev`) y GitHub Advisories tipo *malware*, filtrados por paquetes que usen bancos (librerías de pagos, SDK de bancos, autenticación).
 
-**Foros criminales (XSS, Exploit, sucesores de BreachForums, RAMP, canales de Telegram de venta de datos): no se ingresa.** Requieren cuentas, redes .onion y conllevan riesgo legal y operativo. Se cubren **indirectamente** con quienes los vigilan y publican en abierto: VECERT, ransomware.live, RansomLook, canales de Telegram ya vigilados, y cuentas de rastreo (verificar en la fase: FalconFeeds, HackManac, Dark Web Informer, DailyDarkWeb y rastreadores de hacktivismo). La vía completa y legítima es un servicio de pago de inteligencia de amenazas o vigilancia de marca (Recorded Future, Flashpoint, KELA, SOCRadar, Group-IB, Axur): decisión de la SBS, fuera de este alcance.
+**Foros criminales y sitios de filtración:** se vigilan **directamente** según §17 (decisión de Adrián, 16/12/2026). Además se mantienen como fuentes complementarias quienes los vigilan y publican en abierto: VECERT, ransomware.live, RansomLook, canales de Telegram ya vigilados, y cuentas de rastreo (verificar en la fase: FalconFeeds, HackManac, Dark Web Informer, DailyDarkWeb y rastreadores de hacktivismo). Un servicio de pago de inteligencia de amenazas (Recorded Future, Flashpoint, KELA, SOCRadar, Group-IB, Axur) daría además acceso a secciones cerradas; decisión de la SBS.
 
 **Exposición de las entidades en código público (opcional, requiere token gratuito de GitHub):** búsqueda de dominios de entidades peruanas en código público (credenciales, llaves o configuraciones filtradas). Solo se registra la URL y el tipo de hallazgo, nunca el secreto; aviso como `exposicion_peru`.
 
@@ -529,3 +529,31 @@ Cada tema se clasifica en una o más familias (reglas + IA, §5.3). Sirve para m
 - Nuevas fuentes de §16.2 verificadas desde la VM con `scripts/verificar_fuentes.py`; resultado en §13.
 - Resumen semanal y panorama mensual: generar el texto con datos de la copia aislada y mostrárselo a Adrián antes de activar.
 - Aceptación: cada familia de §16.1 tiene al menos una fuente o consulta que la cubra (tabla de cobertura en §13); prueba retrospectiva de ARTEX: además de Google News, ¿la señal de GitHub o Hacker News lo habría detectado antes que la prensa? (registrar el resultado aunque sea negativo).
+
+## 17. Fase 9 — Vigilancia directa de foros criminales, sitios de filtración y canales
+
+Decisión de Adrián (16/12/2026): vigilar directamente dónde se venden o publican datos, accesos y herramientas que afecten al sistema financiero peruano.
+
+### 17.1 Qué se lee
+1. **Sitios de filtración de grupos de ransomware y extorsión** (.onion, públicos, sin cuenta): la lista de direcciones se toma de los grupos que publican ransomware.live / RansomLook (`/api/groups`). Se leen solo las páginas índice (nombre de víctima, fecha, país/sector, descripción). Se buscan entidades del SF peruano, sus proveedores (§15) y dominios `.pe`.
+2. **Foros de venta de datos y accesos** (clearnet y .onion: sucesores de BreachForums, XSS, Exploit, RAMP, DarkForums, LeakBase y los que aparezcan en deepdarkCTI): se leen las **secciones públicas visibles sin iniciar sesión** (títulos de hilos en «Databases», «Leaks», «Access», «Market»). Búsqueda por nombres de entidades, marcas (Yape, Plin…), dominios, «Peru/Perú», «bank/banco».
+3. **Canales de Telegram** de venta de datos, hacktivismo y filtraciones: se amplía la lista de `ciber_telegram_sesion` (sesión ya configurada) con canales públicos del tipo (lista inicial a partir de deepdarkCTI, sección Telegram, y de los canales que citan VECERT y los rastreadores).
+4. **Foros que exigen cuenta:** solo si Adrián o la SBS crean la cuenta (el asistente no crea cuentas) y la ingresan en el servidor con el diálogo oculto (variables `FORO_<ID>_USER` / `FORO_<ID>_PASS`, como el correo). El módulo inicia sesión solo para leer.
+
+### 17.2 Reglas técnicas (obligatorias)
+- **Tor** como contenedor aparte en el compose (`tor`, proxy SOCKS interno, sin puertos expuestos, límite de memoria 64 MB). El monitor accede a .onion solo a través de ese proxy (`socks5h://tor:9050`); sin librerías nuevas pesadas (usar `urllib` + un manejador SOCKS mínimo o `PySocks` si cabe en la imagen; medir).
+- **Solo lectura de texto**: nunca se descargan archivos, muestras ni bases (ni adjuntos, ni enlaces de descarga, ni imágenes), no se ejecuta JavaScript, no se publica, no se responde, no se contacta a nadie.
+- **No se eluden CAPTCHA ni protecciones anti-bots**: una página que las presente se marca `bloqueada` en el estado de la fuente y se cubre por las fuentes complementarias.
+- Frecuencia baja (cada 1–3 h por sitio), cabecera de navegador estándar, tiempo límite 60 s (Tor es lento), una lectura a la vez.
+- Se guarda solo lo necesario: título, fecha, actor/vendedor, entidad mencionada, volumen declarado, precio si figura y la URL (.onion) para el analista. Sin datos personales de clientes aunque aparezcan en la vista previa (se recortan antes de guardar).
+- Las URL .onion en el panel se muestran como texto, no como enlace clicable.
+
+### 17.3 Qué produce
+- Un hallazgo que nombra una entidad del SF peruano, un tercero crítico o un dominio `.pe` del sector entra al módulo de **ciberseguridad existente** como alerta (`cuenta` = foro/grupo, fuente `foro`), con la misma evaluación de estado (Rumor → Reportado si trae muestra o detalle verificable → Corroborado con otra fuente) y el mismo filtro y valoración del analista.
+- Lo que no es del Perú pero sí del sector financiero regional o una herramienta nueva entra a **inteligencia** (temas, familias, tendencias).
+- Estado de cada sitio (ok / bloqueado / caído) en Sistema; sin avisos de «fuente caída» por estos sitios (cambian de dirección a menudo); se renuevan direcciones desde ransomware.live y deepdarkCTI cada día.
+
+### 17.4 Aceptación
+- Prueba en copia aislada (con red, vía el contenedor Tor de prueba): lectura de ≥ 10 sitios de filtración y de las secciones públicas de los foros accesibles; listado de cuáles quedaron `bloqueado` (CAPTCHA/anti-bot) o requieren cuenta.
+- Memoria: Tor + lectores < 100 MB adicionales en total; si no cabe, reportarlo antes de seguir.
+- Ningún archivo descargado; ningún dato personal guardado (revisar una muestra de 20 registros).
