@@ -6667,8 +6667,9 @@ def depurar_alertas_ciber():
     peruanas = {"@" + str(h).lstrip("@").lower() for h in cfg.get("cuentas_peru", [])}
     with _db_lock, db() as con:
         _tabla_ciber(con)
-        fuera = [r[0] for r in con.execute("SELECT id, cuenta, texto FROM alertas_ciber").fetchall()
+        filas = [r for r in con.execute("SELECT id, cuenta, texto, caso FROM alertas_ciber").fetchall()
                  if r[1].lower() in referentes and not evaluar_alerta_ciber(r[2], r[1].lower() in peruanas)]
+        fuera, casos = [r[0] for r in filas], {r[3] for r in filas if r[3]}
         for i in fuera:
             con.execute("DELETE FROM alertas_ciber WHERE id = ?", (i,))
             con.execute("UPDATE items SET oculto = 1, bancos = '[]', ia_relevante = 0, "
@@ -6676,6 +6677,13 @@ def depurar_alertas_ciber():
                         "WHERE id = ? AND COALESCE(corregido, 0) = 0 AND meta LIKE '%alerta_ciber%'", (i,))
     if fuera:
         print(f"  Ciberseguridad: {len(fuera)} alerta(s) retiradas por no tocar al SF peruano", flush=True)
+    # un caso que se queda sin alertas válidas no sigue abierto (dic. 2026: informe multipaís de VECERT como «Seguros»)
+    for caso in casos:
+        with _db_lock, db() as con:
+            quedan = con.execute(f"SELECT COUNT(*) FROM alertas_ciber WHERE caso = ? AND {VALIDA_SQL}", (caso,)).fetchone()[0]
+            abierto = con.execute("SELECT 1 FROM casos WHERE id = ? AND estado = 'abierto'", (caso,)).fetchone()
+        if not quedan and abierto:
+            caso_cerrar(caso, "Falso positivo: sus alertas ya no tocan al sistema financiero peruano (revisión automática)")
 
 
 def _registrar_alertas(nuevas, al_panel=False):
