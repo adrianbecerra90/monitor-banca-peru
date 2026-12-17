@@ -13040,7 +13040,7 @@ del _INTEL_FUENTES_TABLA
 CONFIG.setdefault("inteligencia", {}).setdefault("fuentes", INTEL_FUENTES)
 CONFIG["inteligencia"].setdefault("semanal", False)  # resumen semanal y panorama mensual: se activan tras revisarlos
 CONFIG["inteligencia"].setdefault("mensual", False)
-CONFIG["inteligencia"].setdefault("inmediato", True)  # aviso inmediato (§8): decisión del analista, 16/12/2026
+CONFIG["inteligencia"].setdefault("inmediato", False)  # dic. 2026: lo de inteligencia va todo en el resumen de las 12:00
 
 
 # ---------------- Inventario tecnológico (§6): genérico, no confidencial; sirve para priorizar vulnerabilidades ----------------
@@ -14447,6 +14447,20 @@ def _intel_frase(t, max_car=150, con=None):
     return (txt[:max_car].rsplit(" ", 1)[0] + "…") if len(txt) > max_car else txt
 
 
+def _terceros_sin_efecto(con, ref):
+    """Incidentes mayores o críticos de proveedores críticos de las últimas 24 h que no mostraron efecto en entidades: no se
+    avisan al momento (solo los confirmados con efecto), van en el resumen de las 12:00."""
+    try:
+        _tabla_terceros(con)
+        filas = con.execute("SELECT * FROM terceros_incidentes WHERE siembra = 0 AND impacto IN ('mayor', 'crítico') AND actualizado >= ? "
+                            "AND COALESCE(avisado, '') NOT LIKE '%efecto%' ORDER BY impacto = 'crítico' DESC, actualizado DESC LIMIT 5",
+                            (iso(ref - timedelta(hours=24)),)).fetchall()
+    except sqlite3.OperationalError:
+        return []
+    return [f"· {_terc_nombre(r['tercero'])}: {r['titulo'][:110]} (impacto {r['impacto']}, {'resuelto' if r['estado'] == 'resuelto' else 'en curso'})"
+            for r in filas]
+
+
 def _intel_exposicion_peru(con, ref):
     """Línea de exposición del Perú (24 h), con lo que ya recoge el módulo de ciberseguridad."""
     desde = iso(ref - timedelta(hours=24))
@@ -14514,9 +14528,18 @@ def intel_resumen_texto(ref=None, con=None):
         elegidos = unicos
         repetidos += [(t, c_) for t, c_ in kev_inv if _ids(t) & vistos]
         kev_inv = [(t, c_) for t, c_ in kev_inv if not (_ids(t) & vistos)]
-        if not elegidos and not kev_inv:
+        if not elegidos and not kev_inv and not _terceros_sin_efecto(c, ref):
             return None, [], None
-        lineas, nivel_max = [], "Leve"
+        # orden por relevancia para el mercado peruano (dic. 2026, pedido del analista): criticidad (acción sugerida),
+        # cercanía (Perú, vecino, referencia, global), sector financiero, explotada (KEV), inventario, puntaje
+        REG = {"pe": 0, "vecino": 1, "referencia": 2}
+
+        def _clave(t):
+            h, meta = _intel_huella(t), json.loads(t["meta"] or "{}")
+            return (-_NIVEL_ORDEN.index(_intel_nivel_tema(t)), REG.get(t["region"], 3), not meta.get("sector_fin"), not h["kev"],
+                    not h["inv"], -(t["puntaje"] or 0))
+        elegidos.sort(key=lambda e: _clave(e[0]))
+        actuar, anticipar, nivel_max = [], [], "Leve"
         if kev_inv:  # una sola línea: «parchear ya» con producto y CVE
             nivel_max = "Grave"
             por_prod = {}
@@ -14525,8 +14548,10 @@ def intel_resumen_texto(ref=None, con=None):
                 cve = re.search(r"CVE-\d{4}-\d+", t["titulo"] or "")
                 por_prod.setdefault(prod, []).append(cve.group(0) if cve else (t["titulo"] or "")[:40])
             det = "; ".join(f"{k} ({', '.join(v[:3])}{'…' if len(v) > 3 else ''})" for k, v in list(por_prod.items())[:6])
-            lineas.append(f"🟠 ✔ Explotadas (KEV) en productos del inventario: {len(kev_inv)} — {det}"
-                          f"{' y otros' if len(por_prod) > 6 else ''}. → Revisar internamente (verificar parches)")
+            linea_kev = (f"🟠 ✔ Explotadas (KEV) en productos del inventario: {len(kev_inv)} — {det}"
+                         f"{' y otros' if len(por_prod) > 6 else ''}. → Revisar internamente (verificar parches)")
+        else:
+            linea_kev = None
         for t, cambio in elegidos[:INTEL_MAX_TEMAS_AVISO]:
             nivel = _intel_nivel_tema(t)
             if _NIVEL_ORDEN.index(nivel) > _NIVEL_ORDEN.index(nivel_max):
@@ -14536,21 +14561,33 @@ def intel_resumen_texto(ref=None, con=None):
             titulo = t["titulo_es"] or t["titulo"]
             frase = f"Actualización: {cambio}. " if cambio else ""
             cuerpo = frase + _intel_frase(t, con=c)
-            lineas.append(f"{NIVEL_EMOJI[nivel]} {CONFIANZA_SIMBOLO.get(t['confianza'], '△')} {titulo[:90]} — {cuerpo}"
-                          + (f" Revisar: {revisar}." if revisar else "") + f" → {t['accion_sbs']}")
+            linea = (f"{NIVEL_EMOJI[nivel]} {CONFIANZA_SIMBOLO.get(t['confianza'], '△')} {titulo[:90]} — {cuerpo}"
+                     + (f" Revisar: {revisar}." if revisar else "") + f" → {t['accion_sbs']}")
+            (actuar if nivel in ("Crítico", "Grave") else anticipar).append(linea)
+        if linea_kev:  # la línea KEV va después de lo crítico y antes de lo grave
+            i = sum(1 for x in actuar if x.startswith(NIVEL_EMOJI["Crítico"]))
+            actuar.insert(i, linea_kev)
+        lineas = []
+        if actuar:
+            lineas += ["⚠️ Para actuar"] + actuar
+        if anticipar:
+            lineas += ["🔭 Para anticipar"] + anticipar
         extra = len(elegidos) - INTEL_MAX_TEMAS_AVISO
         if extra > 0:
             lineas.append(f"y {extra} más en el panel.")
+        terc = _terceros_sin_efecto(c, ref)
+        if terc:
+            lineas += ["🔌 Proveedores críticos (sin efecto visto en entidades)"] + terc
         lineas.append(_intel_exposicion_peru(c, ref))
-        n = min(len(elegidos), INTEL_MAX_TEMAS_AVISO) + max(extra, 0) + len(kev_inv)
+        n = min(len(elegidos), INTEL_MAX_TEMAS_AVISO) + max(extra, 0) + len(kev_inv) + len(terc)
         cab = f"Inteligencia ciber · {ref.astimezone(LIMA):%d/%m} · {n} novedad{'es' if n != 1 else ''}"
         texto = cab + "\n" + "\n".join(x for x in lineas if x)
         # tope de ~1500 caracteres: se acortan las líneas más largas
-        while len(texto) > INTEL_MAX_CARACTERES and any(len(x) > 220 for x in lineas):
+        while len(texto) > INTEL_MAX_CARACTERES + 300 and any(len(x) > 220 for x in lineas):
             i = max(range(len(lineas)), key=lambda k: len(lineas[k]))
             lineas[i] = lineas[i][:len(lineas[i]) - 60].rsplit(" ", 1)[0] + "…"
             texto = cab + "\n" + "\n".join(x for x in lineas if x)
-        return texto[:INTEL_MAX_CARACTERES + 200], elegidos[:INTEL_MAX_TEMAS_AVISO] + kev_inv + repetidos, nivel_max
+        return texto[:INTEL_MAX_CARACTERES + 500], elegidos[:INTEL_MAX_TEMAS_AVISO] + kev_inv + repetidos, nivel_max
     if con is not None:
         return _hacer(con)
     with _db_lock, db() as c:
@@ -14579,7 +14616,7 @@ def intel_enviar_resumen(ref=None, forzar=False):
         texto, temas, nivel = intel_resumen_texto(ref, con)
     if not texto:
         return None  # un día sin novedades no genera aviso (y no se marca: puede haber novedades más tarde)
-    enviar_notificacion(f"Inteligencia ciber · {len(temas)} tema{'s' if len(temas) != 1 else ''}", texto, prioridad="default", etiquetas="mag",
+    enviar_notificacion(texto.split("\n", 1)[0], texto, prioridad="default", etiquetas="mag",
                         tipo="Inteligencia", nivel=nivel, url=_url_panel() + "#inteligencia")
     with _db_lock, db() as con:
         _intel_registrar_aviso(con, [t for t, _ in temas], "resumen", ref)
@@ -14590,7 +14627,7 @@ def intel_enviar_resumen(ref=None, forzar=False):
 def intel_inmediato(nuevos):
     """Aviso inmediato (§8), fuera del resumen: (a) KEV nuevo de un producto del inventario usado por ransomware; (b) aviso de una
     autoridad de nivel 1 que nombra al sector financiero de Perú o Latinoamérica. Ambos son Grave o Crítico: salen también de noche."""
-    if not _cfg_intel().get("inmediato", True) or not _hay_canal_aviso():
+    if not _cfg_intel().get("inmediato", False) or not _hay_canal_aviso():
         return
     ref = ahora()
     for n in nuevos:
@@ -14654,9 +14691,10 @@ def intel_propagar_valoracion(id_notificacion, util):
 
 
 def intel_tarea_diaria(ref=None):
-    """Llamada por el hilo cada ciclo: a partir de las 08:00 (Lima) entrega el resumen del día si hay novedades."""
+    """Llamada por el hilo cada ciclo: a partir de las 12:00 (Lima) entrega el resumen del día si hay novedades (una sola
+    notificación al día con todo lo de inteligencia: pedido del analista, dic. 2026)."""
     ref = ref or ahora()
-    if ref.astimezone(LIMA).hour >= 8 and _hay_canal_aviso():
+    if ref.astimezone(LIMA).hour >= CONFIG["inteligencia"].get("hora_resumen", 12) and _hay_canal_aviso():
         intel_enviar_resumen(ref)
 
 
@@ -15115,6 +15153,7 @@ def terceros_registrar(tercero, idinc, titulo, estado, impacto, regiones="", ser
     siembra = siembra or _TERC_SIEMBRA[0]
     cid = f"{tercero}|{idinc}"
     nuevo = None
+    efecto = bool(terceros_efecto_en_entidades(ref)) if not siembra and estado != "resuelto" else False  # fuera del candado de la BD
     with _db_lock, db() as con:
         _tabla_terceros(con)
         previo = con.execute("SELECT * FROM terceros_incidentes WHERE id = ?", (cid,)).fetchone()
@@ -15125,13 +15164,12 @@ def terceros_registrar(tercero, idinc, titulo, estado, impacto, regiones="", ser
         if siembra:
             return None
         ya = (previo["avisado"] or "") if previo else ""
-        if estado == "resuelto" and "abierto" in ya and "resuelto" not in ya:
+        # al momento solo se avisa cuando el incidente del proveedor coincide con caídas en entidades (efecto confirmado en el
+        # sistema financiero); sin efecto, va al resumen de inteligencia de las 12:00 (dic. 2026, pedido del analista)
+        if estado == "resuelto" and "efecto" in ya and "resuelto" not in ya:
             nuevo = "resuelto"
-        elif estado != "resuelto":
-            if "abierto" not in ya and impacto in ("mayor", "crítico"):
-                nuevo = "abierto"
-            elif "abierto" in ya and impacto == "crítico" and "escalado" not in ya and previo and previo["impacto"] != "crítico":
-                nuevo = "escalado"
+        elif estado != "resuelto" and impacto in ("mayor", "crítico") and "efecto" not in ya and efecto:
+            nuevo = "efecto"
         if nuevo:
             con.execute("UPDATE terceros_incidentes SET avisado = ? WHERE id = ?", ((ya + "," + nuevo).strip(","), cid))
     if nuevo:
@@ -15168,7 +15206,7 @@ def terceros_avisar(cid, momento, ref=None):
         titulo, nivel = f"Tercero crítico · {nombre} resuelto", "Leve"
         texto = f"{nombre}: incidente resuelto{donde}. {r['titulo']}"
     else:
-        accion = {"abierto": "reporta", "escalado": "escala"}[momento]
+        accion = {"abierto": "reporta", "escalado": "escala", "efecto": "reporta"}[momento]
         titulo = f"Tercero crítico · {nombre} {accion} un incidente" + (" con efecto en entidades" if ents else "")
         texto = f"{nombre} {accion} un incidente de impacto {imp}{donde}: {r['titulo']}. Fuente: {r['fuente'].replace('_', ' ')}."
         texto += (f" Casos de interrupción abiertos: {', '.join(ents)}." if ents

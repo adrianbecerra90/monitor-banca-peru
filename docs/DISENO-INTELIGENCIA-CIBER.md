@@ -569,3 +569,14 @@ Decisión de Adrián (16/12/2026): vigilar directamente dónde se venden o publi
 **Fuentes de la fase 8 verificadas:** Lobsters (200), Exploit-DB (200), GitHub Search (200, sin token), GitHub Advisories de malware (200), OSV (200), Google News para informes periódicos (200). Descartadas: hnrss.org (502), Reddit (404 y 429: bloquea servidores), FIRST (404), OWASP (404), LACNIC CSIRT (XML inválido), canales de Telegram `t.me/s/…` (redirigen: sin vista pública).
 
 **Fase 9 (17/12/2026), prueba con contenedor Tor temporal en la copia aislada:** lista renovada: 108 sitios de filtración de grupos (ransomware.live) y 215 foros ONLINE (deepdarkCTI). Se leyeron 12 sitios de filtración y 8 foros: filtración 9 ok, 2 caídos, 1 bloqueado (anti-bot); foros 4 ok, 3 caídos, 1 bloqueado. Tor usó 21 MiB y el lector no creció sobre el RSS base. Varios foros y sitios son aplicaciones de JavaScript («Loading page») y de ellos solo se lee el texto estático. La lectura de foros que exigen cuenta queda preparada (variables `FORO_<ID>_USER/PASS`), pero el inicio de sesión no está implementado porque no existe una cuenta para probarlo.
+
+## 18. Política de avisos (17/12/2026, pedido del analista)
+
+| Qué | Cuándo llega |
+|---|---|
+| Eventos concretos: interrupción, pico de quejas, queja grave o crítica, ciberincidente que nombra a una entidad peruana (incluidos los hallados en sitios de filtración vía Tor), cierre de evento | Al momento, día y noche (con la retención de repetidos sin novedad) |
+| Proveedor crítico con incidente mayor o crítico **y** caídas en entidades en la misma hora (efecto confirmado) | Al momento («Tercero crítico · … con efecto en entidades»); también por correo si es Grave o Crítico; aviso de resuelto |
+| Inteligencia (temas, KEV en el inventario, campañas, herramientas) y proveedores con incidente **sin** efecto visto | Una sola notificación al día a las 12:00 (Lima), ordenada por relevancia para el mercado peruano: criticidad → Perú/vecino/referencia/global → sector financiero → KEV → inventario → puntaje. Secciones: «Para actuar», «Para anticipar», «Proveedores críticos» |
+| Resumen semanal (lunes) y panorama mensual (primer día hábil) | Activos |
+
+Los avisos inmediatos de inteligencia (§8) quedan apagados (`inteligencia.inmediato = false`): todo va en el resumen de las 12:00.
