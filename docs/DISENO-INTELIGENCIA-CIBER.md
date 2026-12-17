@@ -408,3 +408,66 @@ Verificación del 16/12/2026 desde el servidor (VM, la misma red desde la que le
 4. Resumen semanal de tendencias y boletín exportable (§5.9): ¿se incluyen en esta etapa o después?
 5. Claves gratuitas opcionales (PhishTank, VulnCheck, GreyNoise): ¿se crean?
 6. Memoria del servidor: si en la fase 2 el módulo no cabe en ~365 MB libres, ¿se sube la VM (más costo) o se reduce el número de fuentes?
+
+## 15. Fase 7 — Proveedores y sistemas críticos (terceros del sistema financiero)
+
+Pedido de Adrián (16/12/2026): vigilar **disponibilidad, incidentes, comunicados y vulnerabilidades** de los terceros críticos, internacionales y nacionales. **Solo fuentes gratuitas** (decidido): páginas de estado oficiales, comunicados, cuentas oficiales y de Downdetector en X, prensa. La API de Downdetector (Ookla, de pago) y StatusGator quedan fuera.
+
+**Downdetector:** sus sitios (downdetector.pe, .com, .com.br) responden 403 al servidor (protección anti-bots): **no se leen ni se intenta eludir el bloqueo**. Se usan sus cuentas de X (@downdetector, @downdetectores; ya en `MONITORES_CAIDA`) y otras del mismo tipo (@statusisdown, @isitdownrightnow, @outage_report).
+
+### 15.1 Mapa de terceros críticos
+
+`CONFIG["terceros"]` = lista editable desde el panel (Sistema) de `{id, nombre, categoria, alias (para detectar menciones), estado: {tipo, url}, cuentas_x, sitio_comunicados, regiones (filtro), productos_inventario}`. Semilla:
+
+| Categoría | Terceros | Fuente de estado (verificada desde la VM el 16/12/2026) |
+|---|---|---|
+| Nube | AWS | RSS `https://status.aws.amazon.com/rss/all.rss` (200) — filtrar sa-east-1 (São Paulo), us-east-1, us-east-2 y servicios globales (IAM, Route 53, CloudFront) |
+| | Microsoft Azure | RSS `https://azure.status.microsoft/en-us/status/feed/` (200; vacío si no hay incidentes) — filtrar Brazil South, East US, global |
+| | Google Cloud | JSON `https://status.cloud.google.com/incidents.json` (200) — filtrar southamerica-east1 (São Paulo), southamerica-west1 (Santiago), global |
+| | Oracle Cloud (OCI) | `ocistatus.oraclecloud.com` (la API Statuspage da 404): buscar su RSS en la fase; si no, X @OracleCloud + Google News |
+| | IBM Cloud | RSS `https://cloud.ibm.com/status/api/notifications/feed.rss` (200, **1,1 MB**: leer en flujo, solo los primeros ítems) |
+| Productividad y correo | Microsoft 365 (Outlook/Exchange Online, Teams, SharePoint, OneDrive, Entra ID) | `status.cloud.microsoft` es una app web sin API pública: X **@MSFT365Status** (cuenta oficial de incidentes) + Google News `"Microsoft 365" outage` |
+| | Windows / Windows Update | Microsoft Release Health (problemas conocidos) — buscar feed; si no, Google News |
+| | Google Workspace | `https://www.google.com/appsstatus/dashboard/incidents.json` (verificar) |
+| | Zoom, Slack | Statuspage: `status.zoom.us/api/v2/summary.json` (200), `status.slack.com/api/v2.0.0/current` (200) |
+| Red, CDN y seguridad | Cloudflare | Statuspage `https://www.cloudflarestatus.com/api/v2/summary.json` (200) — filtrar Lima (LIM), São Paulo, Santiago, Bogotá y servicios globales |
+| | Akamai | Statuspage `https://www.akamaistatus.com/api/v2/summary.json` (200) |
+| | Fastly | Statuspage da 403: X @fastlystatus + Google News |
+| | Okta (identidad) | `status.okta.com` (HTML 200): buscar RSS/JSON; si no, X @okta |
+| | CrowdStrike, Zscaler, Palo Alto (Prisma) | Sin estado público accesible: X oficiales + Google News + KEV/PSIRT (ya en el inventario) |
+| Pagos internacionales | Visa, Mastercard, American Express, SWIFT, PayPal | Sin página de estado accesible (Visa/Mastercard no responden; SWIFT 403): comunicados de prensa, X oficiales, Google News (`Visa outage`, `caída Visa`) |
+| Desarrolladores y comunicaciones | GitHub, Atlassian, Twilio (SMS/OTP), Salesforce | Statuspage/API: `githubstatus.com` (200), `status.atlassian.com` (200), `status.twilio.com` (200), `api.status.salesforce.com/v1/incidents/active` (200) |
+| **Perú – pagos** | CCE (Cámara de Compensación Electrónica: transferencias interbancarias, inmediatas), BCRP (LBTR), Niubiz, Izipay, **YellowPepper** (Visa), Culqi, PagoEfectivo, Kashio, Tunki, BiM (Pagos Digitales Peruanos), Unibanca, Diners, Prosegur, Hermes | Casi ninguno publica página de estado (CCE y Culqi no responden al servidor). Fuentes: cuentas oficiales en X, comunicados en su web (lectura solo si tiene feed; si no, Google News `site:`), prensa, quejas de usuarios con su nombre (ya en `TERCERO_COMUN`) |
+| **Perú – Estado** | RENIEC (validación de identidad), SUNAT, Migraciones, Págalo.pe (BN) | X oficiales (@ReniecPeru, @SunatOficial…), Google News, quejas |
+| **Perú – telecomunicaciones** (SMS de verificación, conectividad de agentes y cajeros) | Movistar, Claro, Entel, Bitel | X oficiales, @downdetectores, Google News `caída Movistar`, quejas |
+| Mercado de valores | Cavali, BVL | X oficiales y comunicados |
+
+El implementador verifica cada fuente en la fase (mismo script de la fase 1) y completa la tabla con el resultado; añade lo que falte de la semilla si encuentra su página de estado.
+
+### 15.2 Funcionamiento
+
+- **Lectura:** estado oficial cada 5 min (Statuspage y JSON), RSS cada 10 min, X y Google News cada 15–30 min. Mismas reglas de memoria y robustez de §5.1 y §11 (una fuente a la vez, tope de tamaño, GET condicional).
+- **Normalización:** cada incidente de un tercero queda en la tabla `terceros_incidentes`: `id` (proveedor + id del incidente), `tercero`, `titulo`, `estado` (investigando|identificado|monitoreando|resuelto), `impacto` (menor|mayor|crítico, según la página), `regiones`, `servicios`, `inicio`, `actualizado`, `fin`, `url`, `fuente` (estado_oficial|comunicado|x|prensa|downdetector_x).
+- **Filtro de relevancia:** solo regiones y servicios del mapa (p. ej. un incidente de AWS en Tokio no entra; uno global o en São Paulo sí). Los comunicados y posts deben hablar de falla, interrupción, degradación o incidente (reusar `PRENSA_FALLA`).
+- **Ciclo del incidente:** se avisa al **abrirse** (estado oficial «investigando»/«identificado» con impacto mayor o crítico, o comunicado oficial, o ≥ 2 fuentes no oficiales en 30 min), al **escalar** (sube el impacto o se suman regiones relevantes) y al **resolverse**. Sin repetir actualizaciones menores.
+- **Cruce con interrupciones (lo más valioso):**
+  - Si hay un incidente abierto de un tercero y en la misma ventana (±60 min) hay casos de interrupción en ≥ 2 entidades, o en 1 entidad que usa ese servicio, el caso se marca **sistémico por tercero** con la causa nombrada: «Caída de BCP, Interbank y BBVA — coincide con incidente de AWS sa-east-1 desde las 10:12 (estado oficial)». Reemplaza la detección por palabras de `TERCERO_COMUN` cuando hay evidencia oficial.
+  - Incidente de un tercero crítico **sin quejas todavía**: aviso de **alerta temprana** («Cloudflare reporta degradación en Lima; aún sin quejas de clientes bancarios»).
+- **Vulnerabilidades e incidentes de seguridad de terceros:** el mapa alimenta el inventario (§6) y sube +20 el puntaje de los temas de inteligencia que nombren a un tercero crítico (cadena de suministro: MOVEit, Snowflake, la falla de CrowdStrike de 2024).
+- **Avisos:** tipo `"Tercero crítico"`, por ntfy. Nivel por matriz:
+
+| Impacto del incidente | Sin efecto visto en entidades | Con quejas o casos en entidades |
+|---|---|---|
+| Crítico / caída total | Grave | Crítico |
+| Mayor / degradación importante | Medio | Grave |
+| Menor | (solo panel) | Medio |
+
+  Correo: solo cuando hay efecto en entidades con nivel Grave o Crítico (añadir esa regla a `_va_a_correo`). Respeta el horario nocturno.
+- **Panel:** en la pestaña Monitoreo, franja «Terceros críticos» con semáforo por proveedor (verde / amarillo degradado / rojo caído), incidentes abiertos y últimos 7 días; en la ficha de un caso de interrupción, «Coincide con: incidente de …».
+
+### 15.3 Pruebas y aceptación
+
+- Verificación de fuentes desde la VM (resultado en esta sección).
+- Prueba en copia aislada con un incidente simulado de AWS sa-east-1 y quejas simultáneas en 2 bancos → un solo caso sistémico con la causa nombrada; con el incidente solo (sin quejas) → alerta temprana; con un incidente en una región no vigilada → nada.
+- Memoria: sin crecimiento > 20 MB adicional.
+- Sin push ni despliegue sin «sube» de Adrián.
