@@ -48,7 +48,7 @@ button{cursor:pointer}button.pri{background:var(--acc);border-color:var(--acc);c
 .fmini div{display:flex;gap:6px;align-items:baseline;font-size:12.5px;padding:3px 0;border-bottom:1px solid var(--line)}.fmini div:last-child{border-bottom:0}
 .fmini .d{flex:none}.fmini b{min-width:112px;font-weight:600}.fmini .sub{margin-left:auto;text-align:right}
 body[data-vista="monitoreo"] [data-vistas]:not([data-vistas~="monitoreo"]),body[data-vista="analisis"] [data-vistas]:not([data-vistas~="analisis"]),
-body[data-vista="ciber"] [data-vistas]:not([data-vistas~="ciber"]),body[data-vista="sistema"] [data-vistas]:not([data-vistas~="sistema"]),
+body[data-vista="ciber"] [data-vistas]:not([data-vistas~="ciber"]),body[data-vista="inteligencia"] [data-vistas]:not([data-vistas~="inteligencia"]),body[data-vista="inteligencia"] .grid,body[data-vista="sistema"] [data-vistas]:not([data-vistas~="sistema"]),
 body[data-vista="casos"] [data-vistas]:not([data-vistas~="casos"]){display:none}
 body[data-vista="casos"] .grid{display:none}
 body[data-vista="fen"] [data-vistas]:not([data-vistas~="fen"]){display:none}
@@ -227,7 +227,7 @@ body.lector .solo-admin,body.lector #fuentes button,body.lector .hist-card{displ
   <div id="aviso-pausa"></div>
   <div id="picos"></div><div id="alerta-x"></div>
   <nav class="vistas" role="tablist" aria-label="Secciones del panel">
-    <button role="tab" data-vista="monitoreo">Monitoreo</button><button role="tab" data-vista="ciber">🛡️ Ciberseguridad <span class="badge" id="vista-ciber-n" hidden></span></button><button role="tab" data-vista="analisis">Análisis</button><button role="tab" data-vista="fen">🌧️ FEN y lluvias</button><button role="tab" data-vista="casos">📁 Casos <span class="badge" id="vista-casos-n" hidden></span></button><button role="tab" data-vista="sistema">Sistema</button>
+    <button role="tab" data-vista="monitoreo">Monitoreo</button><button role="tab" data-vista="ciber">🛡️ Ciberseguridad <span class="badge" id="vista-ciber-n" hidden></span></button><button role="tab" data-vista="inteligencia">🔎 Inteligencia</button><button role="tab" data-vista="analisis">Análisis</button><button role="tab" data-vista="fen">🌧️ FEN y lluvias</button><button role="tab" data-vista="casos">📁 Casos <span class="badge" id="vista-casos-n" hidden></span></button><button role="tab" data-vista="sistema">Sistema</button>
   </nav>
   <div id="ciber-resumen" data-vistas="monitoreo analisis"></div>
 
@@ -308,6 +308,20 @@ body.lector .solo-admin,body.lector #fuentes button,body.lector .hist-card{displ
       <span class="sub" id="casos-fen-n"></span>
       <select id="casos-dias" aria-label="Periodo"><option value="30">Últimos 30 días</option><option value="90" selected>Últimos 90 días</option><option value="365">Último año</option></select></div>
     <div id="casos-lista" class="sub">Cargando…</div>
+  </div>
+
+  <div data-vistas="inteligencia" id="sec-intel">
+    <div class="card"><h2>🔎 Inteligencia de ciberseguridad <span class="sub" id="intel-n" style="font-weight:400"></span></h2>
+      <div class="sub" style="margin-bottom:8px">Temas de los últimos días ordenados por relevancia para el sistema financiero peruano. ✔ fuente oficial · ◆ investigación · ○ prensa · △ sin corroborar. La acción es una sugerencia para el analista.</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px;align-items:center">
+        <select id="intel-dias" aria-label="Periodo"><option value="3">3 días</option><option value="7" selected>7 días</option><option value="30">30 días</option></select>
+        <select id="intel-fam" aria-label="Familia"><option value="">Todas las familias</option></select>
+        <label><input type="checkbox" id="intel-todos"> incluir bajo el umbral</label>
+        <label><input type="checkbox" id="intel-vig"> solo vigilados</label>
+        <a href="/api/inteligencia/ioc.csv" class="sub">Exportar IOC (CSV)</a></div>
+      <div id="intel-lista" class="sub">Cargando…</div></div>
+    <div class="card" id="intel-detalle" hidden></div>
+    <div class="card"><h2>Cobertura y fuentes</h2><div id="intel-cob" class="sub"></div></div>
   </div>
 
   <div data-vistas="ciber" class="ciber-grid" id="sec-ciber">
@@ -1208,12 +1222,44 @@ try{CIBER_VISTOS=new Set(JSON.parse(localStorage.getItem('monitor.ciber.vistos')
 function marcarCiberVisto(){let cambio=false;CIBER_IDS.forEach(i=>{if(!CIBER_VISTOS.has(i)){CIBER_VISTOS.add(i);cambio=true}});
   if(!cambio)return;try{localStorage.setItem('monitor.ciber.vistos',JSON.stringify([...CIBER_VISTOS].slice(-1000)))}catch(e){}
   const bd=$('#vista-ciber-n');bd.hidden=true;$('#ciber-resumen').innerHTML=''}
+// Inteligencia de ciberseguridad (§9): temas por puntaje, detalle, valoración, vigilancia y notas
+let INTEL_ABIERTO=null,INTEL_ADM=false;
+async function cargarIntel(){
+  try{const q=`dias=${$('#intel-dias').value}&minimo=${$('#intel-todos').checked?0:40}${$('#intel-fam').value?'&familia='+$('#intel-fam').value:''}${$('#intel-vig').checked?'&vigilados=1':''}`;
+    const d=await fetch('/api/inteligencia?'+q).then(r=>r.json());
+    const sel=$('#intel-fam'),act=sel.value;if(sel.options.length<2)sel.innerHTML='<option value="">Todas las familias</option>'+Object.keys(d.familias||{}).map(f=>`<option value="${esc(f)}">${esc(f.replace(/_/g,' '))} (${d.familias[f]})</option>`).join('');sel.value=act;
+    const t=d.temas||[];$('#intel-n').textContent=`· ${t.length} tema${t.length===1?'':'s'} · umbral del resumen ${d.umbral}`;
+    $('#intel-lista').innerHTML=t.length?t.map(x=>`<div style="padding:8px 0;border-top:1px solid var(--line);cursor:pointer" data-t="${esc(x.id)}"><b>${esc(x.simbolo)} ${esc(x.titulo)}</b> <span class="badge">${x.puntaje}</span>${x.vigilado?' 👁':''}${x.valoracion==='relevante'?' 👍':x.valoracion==='irrelevante'?' 👎':''}<br><span class="sub">${esc(x.tipo)} · ${esc(x.accion)} · ${x.n_fuentes} fuente${x.n_fuentes===1?'':'s'} · hace ${hace(x.ultima)}${x.familia.length?' · '+esc(x.familia.join(', ')):''}${x.kev?' · KEV':''}</span></div>`).join(''):'Sin temas con estos filtros.';
+    document.querySelectorAll('#intel-lista [data-t]').forEach(el=>el.onclick=()=>abrirTemaIntel(el.dataset.t));
+    const fa=d.familias||{};$('#intel-cob').innerHTML='Temas por familia en 30 días: '+Object.keys(fa).map(f=>`${fa[f]?'':'<b>'}${esc(f.replace(/_/g,' '))}: ${fa[f]}${fa[f]?'':' (sin novedades: revisar fuentes)</b>'}`).join(' · ')+'<br>'+((d.fuentes||[]).length?`Fuentes: ${d.fuentes.filter(f=>f.ok!==false&&!f.error).length} sin problema, ${d.fuentes.filter(f=>f.error).length} con error`:'')+(d.ia_activa?'':' · IA sin proveedor: se usan reglas');
+  }catch(e){$('#intel-lista').textContent='No se pudo cargar: '+e}}
+async function abrirTemaIntel(id){INTEL_ABIERTO=id;
+  const x=await fetch('/api/inteligencia/tema?id='+encodeURIComponent(id)).then(r=>r.json());const c=$('#intel-detalle');if(x.error){c.hidden=true;return}
+  c.hidden=false;
+  c.innerHTML=`<h2>${esc(x.simbolo)} ${esc(x.titulo)} <span class="badge">${x.puntaje}</span></h2>
+   <div class="sub">${esc(x.tipo)} · ${esc(x.region)} · confianza: ${esc(x.confianza)} · primera ${esc(String(x.primera).slice(0,10))}</div>
+   <p><b>Acción sugerida:</b> ${esc(x.accion)}</p>${x.resumen?`<p>${esc(x.resumen)}</p>`:''}${x.por_que?`<p><b>Por qué importa:</b> ${esc(x.por_que)}</p>`:''}
+   ${x.inventario.length?`<p><b>Productos del inventario afectados:</b> ${esc(x.inventario.join(', '))}</p>`:''}
+   <p><b>Qué revisar</b></p><ul>${x.que_hacer.map(q=>`<li>${esc(q)}</li>`).join('')}</ul>
+   ${(x.tecnicas_detalle||[]).length?`<p><b>Técnicas ATT&amp;CK:</b> ${x.tecnicas_detalle.map(t=>`<a href="${esc(t.url)}" target="_blank" rel="noopener">${esc(t.id)} ${esc(t.nombre)}</a>`).join(' · ')}</p>`:''}
+   ${(x.mitigaciones||[]).length?`<p><b>Mitigaciones:</b> ${x.mitigaciones.map(m=>`<a href="${esc(m.url)}" target="_blank" rel="noopener">${esc(m.nombre)}</a>`).join(' · ')}</p>`:''}
+   <p><b>Cronología</b></p>${x.items.map(i=>`<div class="sub" style="padding:3px 0">${esc(String(i.fecha).slice(0,10))} · N${i.nivel} · ${esc(i.medio)} — <a href="${esc(i.url)}" target="_blank" rel="noopener noreferrer">${esc(i.titulo)}</a></div>`).join('')}
+   <div style="margin:10px 0;display:flex;gap:8px;flex-wrap:wrap"><button data-a="relevante">👍 Útil</button><button data-a="irrelevante">👎 No relevante</button><button data-a="vigilar">${x.vigilado?'Dejar de vigilar':'👁 Vigilar'}</button>
+   <select id="intel-acc">${['Informativo','Revisar internamente','Evaluar alerta al sistema'].map(a=>`<option${a===x.accion?' selected':''}>${a}</option>`).join('')}</select></div>
+   <textarea id="intel-notas" rows="3" style="width:100%" placeholder="Notas del analista (no se envían a la IA)">${esc(x.notas)}</textarea><button id="intel-guardar-notas">Guardar notas</button> <span class="sub" id="intel-msg"></span>`;
+  const env=async(ruta,cuerpo)=>{const r=await fetch(ruta,{method:'POST',headers:{'X-Monitor':'1','Content-Type':'application/json'},body:JSON.stringify(cuerpo)}).then(r=>r.json()).catch(e=>({error:String(e)}));$('#intel-msg').textContent=r.error||'Guardado';if(!r.error){cargarIntel();abrirTemaIntel(id)}};
+  c.querySelectorAll('[data-a]').forEach(b=>b.onclick=()=>b.dataset.a==='vigilar'?env('/api/inteligencia/editar',{id,campo:'vigilar',valor:!x.vigilado}):env('/api/inteligencia/valorar',{id,valor:x.valoracion===b.dataset.a?null:b.dataset.a}));
+  $('#intel-acc').onchange=e=>env('/api/inteligencia/editar',{id,campo:'accion',valor:e.target.value});
+  $('#intel-guardar-notas').onclick=()=>env('/api/inteligencia/editar',{id,campo:'notas',valor:$('#intel-notas').value});
+  c.scrollIntoView({behavior:'smooth',block:'nearest'})}
+['#intel-dias','#intel-fam','#intel-todos','#intel-vig'].forEach(i=>$(i).onchange=cargarIntel);
 let VISTA='monitoreo';
-function abrirVista(v,guardar=true){if(!['monitoreo','ciber','analisis','fen','casos','sistema'].includes(v))v='monitoreo';VISTA=v;document.body.dataset.vista=v;
+function abrirVista(v,guardar=true){if(!['monitoreo','ciber','inteligencia','analisis','fen','casos','sistema'].includes(v))v='monitoreo';VISTA=v;document.body.dataset.vista=v;
   document.querySelectorAll('.vistas [role=tab]').forEach(b=>b.setAttribute('aria-selected',b.dataset.vista===v?'true':'false'));
   if(guardar){try{localStorage.setItem('monitor.vista',v)}catch(e){}history.replaceState(null,'',v==='monitoreo'?location.pathname:'#'+v)}
   if(v==='ciber'&&typeof marcarCiberVisto==='function')marcarCiberVisto();
   if(v==='fen')abrirFen();
+  if(v==='inteligencia')cargarIntel();
   if(v==='monitoreo'||v==='analisis')setTimeout(()=>window.dispatchEvent(new Event('resize')),0)}
 document.querySelectorAll('.vistas [role=tab]').forEach(b=>b.onclick=()=>{abrirVista(b.dataset.vista);window.scrollTo({top:0})});
 $('#fm-detalle').onclick=e=>{e.preventDefault();abrirVista('sistema')};
