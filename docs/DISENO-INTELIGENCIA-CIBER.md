@@ -557,3 +557,13 @@ Decisión de Adrián (16/12/2026): vigilar directamente dónde se venden o publi
 - Prueba en copia aislada (con red, vía el contenedor Tor de prueba): lectura de ≥ 10 sitios de filtración y de las secciones públicas de los foros accesibles; listado de cuáles quedaron `bloqueado` (CAPTCHA/anti-bot) o requieren cuenta.
 - Memoria: Tor + lectores < 100 MB adicionales en total; si no cabe, reportarlo antes de seguir.
 - Ningún archivo descargado; ningún dato personal guardado (revisar una muestra de 20 registros).
+
+---
+
+## Registro de implementación y verificación (fases 3 a 8, 17/12/2026)
+
+**Calibración (8 días de datos reales, 701 ítems):** `umbral_tema` 40 y `umbral_resumen` 85 (con 60 y 70 entraban 16 a 33 temas por día: las tarjetas KEV republicadas por CCCS y el CERT-FR suman nivel 1 + KEV + autoridad). `vecino` 25 (igual que Perú). Los ítems sin relación con ciberseguridad (notas de gob.pe que llegan por Google News) se descartan por regla, las notas de un boletín con más de 3 CVE no unen temas distintos, y un tema vigilado solo recibe lo que lo nombra. Los resúmenes semanales de proveedores (p. ej. «Threat Intelligence Report») pierden 30 puntos y no entran al resumen diario. Un tema vigilado con novedades siempre entra al resumen (una vez, y luego solo con cambio material).
+
+**Fuentes de la fase 7 (verificadas desde la VM el 16/12/2026):** activas con lector de estado oficial: AWS (RSS, filtrado a sa-east-1, us-east-1/2 y servicios globales), Google Cloud y Google Workspace (JSON), IBM Cloud y Oracle Cloud (RSS, `history.rss`), Azure (RSS; vacío sin incidentes), Cloudflare, Akamai, Zoom, GitHub, Atlassian, Twilio (Statuspage), Slack (`slack-status.com`), Salesforce. Solo por prensa y comunicados (Google News, sin estado público accesible): Microsoft 365, Okta (el RSS da 401), CrowdStrike, Visa, Mastercard, SWIFT y todos los terceros de Perú (CCE, BCRP, Niubiz, Izipay, YellowPepper, Culqi, PagoEfectivo, Unibanca, BiM, RENIEC, SUNAT, Migraciones, Movistar, Claro, Entel, Bitel, Cavali, BVL). **No hecho:** las cuentas oficiales de X de los terceros (requieren ampliar el lector de X existente); Downdetector no se lee (403), solo sus cuentas de X, que el módulo de quejas ya usa.
+
+**Fuentes de la fase 8 verificadas:** Lobsters (200), Exploit-DB (200), GitHub Search (200, sin token), GitHub Advisories de malware (200), OSV (200), Google News para informes periódicos (200). Descartadas: hnrss.org (502), Reddit (404 y 429: bloquea servidores), FIRST (404), OWASP (404), LACNIC CSIRT (XML inválido), canales de Telegram `t.me/s/…` (redirigen: sin vista pública).

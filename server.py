@@ -3892,6 +3892,8 @@ def _hay_correo():
 def _va_a_correo(tipo, nivel, titulo, mensaje=""):
     if tipo == "Inteligencia":  # el resumen de inteligencia solo va al celular (§8)
         return False
+    if tipo == "Tercero crítico":  # solo con efecto visto en entidades y nivel Grave o Crítico (§15.2)
+        return nivel in ("Grave", "Crítico") and "con efecto en entidades" in (titulo or "")
     if CONFIG.get("correo", {}).get("todos"):
         return True
     t = titulo or ""
@@ -3980,7 +3982,7 @@ NIVELES = {"Crítico": ("🔴", "urgent", "Attention"), "Grave": ("🟠", "high"
            "Medio": ("🟡", "default", "Warning"), "Leve": ("🟢", "low", "Good"), "Informativo": ("🔵", "low", "Accent")}
 TIPOS_AVISO = {"FEN": "fen", "Resumen FEN": "resumen-fen", "Queja grave": "queja-grave", "Queja crítica": "queja-critica", "Pico de quejas": "pico-de-quejas", "Pico de menciones críticas": "pico-de-menciones-criticas",
                "Pico por hora": "pico-por-hora", "Pico de críticas": "pico-de-criticas", "Cierre de evento": "cierre-de-evento", "Mantenimiento": "mantenimiento", "Interrupción": "interrupcion", "Resumen de avisos": "resumen-de-avisos",
-               "Ciberseguridad": "ciberseguridad", "Inteligencia": "inteligencia", "Fuente caída": "fuente-caida", "Pausa": "pausa", "Reporte": "reporte", "Prueba": "prueba"}
+               "Ciberseguridad": "ciberseguridad", "Inteligencia": "inteligencia", "Tercero crítico": "tercero-critico", "Fuente caída": "fuente-caida", "Pausa": "pausa", "Reporte": "reporte", "Prueba": "prueba"}
 
 
 URL_PANEL = "https://136-114-162-86.sslip.io/"
@@ -5470,6 +5472,8 @@ def evaluar_caida_en_vivo(b):
         otras = sum(1 for k, e in _EVENTOS["abiertos"].items() if k != clave and k.startswith("quejas|")
                     and e.get("tipo_ev") == "interrupcion" and t - e.get("ultima_actividad", 0) < 1800)
     sistemico = otras >= 2 or bool(TERCERO_COMUN.search(normalizar(" ".join(r["texto"] or "" for r in oficial + prensa))))
+    causa_tercero = tercero_causa_sistemica(otras) if (quejas or oficial) else None  # incidente oficial de un tercero (§15.2)
+    sistemico = sistemico or bool(causa_tercero)
     if sistemico:
         impacto = "Alto"
     elif critico and amplio:
@@ -5487,6 +5491,8 @@ def evaluar_caida_en_vivo(b):
                f"{', varias entidades o un tercero común' if sistemico else ''} · {len(q30)} quejas de caída de "
                f"{len(usuarios30)} usuarios en 30 min{' en ' + ', '.join(sorted(redes)) if redes else ''} · "
                f"{_duracion(duracion * 60)} desde la primera queja). Certeza: {TXT_CERTEZA[certeza]}.")
+    if causa_tercero:
+        detalle += "\n" + causa_tercero
     ejemplos = "\n".join(f"· {r['fuente']} · {r['autor']}: {re.sub(r'\\s+', ' ', r['texto'] or '')[:160]}"
                          for r in (oficial[-1:] + prensa[-1:] + q30[-3:]))
     if not ev:
@@ -12263,6 +12269,8 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/api/inteligencia":
             return self._send(intel_api_lista(qs.get("dias", ["7"])[0], qs.get("familia", [""])[0] or None, qs.get("minimo", ["0"])[0],
                                               qs.get("vigilados", [""])[0] == "1"))
+        if u.path == "/api/terceros":
+            return self._send(terceros_api())
         if u.path == "/api/inteligencia/tema":
             try:
                 return self._send(intel_api_tema(qs.get("id", [""])[0]))
@@ -13603,6 +13611,7 @@ def trabajador_inteligencia():
                 intel_ciclo()
                 _intel_vigilar_salud()
                 intel_tarea_diaria()
+                terceros_paso()
                 if time.time() - ultima_depuracion > 6 * 3600:
                     ultima_depuracion = time.time()
                     intel_depurar()
@@ -14649,6 +14658,390 @@ def intel_editar_tema(tid, campo, valor, usuario):
             con.execute("UPDATE intel_temas SET accion_sbs = ?, meta = ? WHERE id = ?", (valor, json.dumps(meta), tid))
         else:
             raise ValueError("Campo no válido")
+
+
+# ---------------- Fase 7: proveedores y sistemas críticos (§15) ----------------
+
+TERCEROS_SEMILLA = [
+    # id, nombre, categoría, alias (regex sobre texto normalizado), estado (tipo, url), regiones (regex; None = todo), consulta de prensa
+    ("aws", "AWS", "Nube", r"\baws\b|amazon web services", ("aws_rss", "https://status.aws.amazon.com/rss/all.rss"),
+     r"sa-east-1|sao paulo|us-east-1|us-east-2|n\. virginia|ohio|global|iam|route ?53|cloudfront|sts\b", "AWS outage"),
+    ("azure", "Microsoft Azure", "Nube", r"\bazure\b", ("rss", "https://azure.status.microsoft/en-us/status/feed/"),
+     r"brazil south|east us|global|entra|all regions", "Azure outage"),
+    ("gcp", "Google Cloud", "Nube", r"google cloud|\bgcp\b", ("gcp", "https://status.cloud.google.com/incidents.json"),
+     r"southamerica-east1|southamerica-west1|sao paulo|santiago|global|multiple regions", "Google Cloud outage"),
+    ("ibm", "IBM Cloud", "Nube", r"ibm cloud", ("rss_stream", "https://cloud.ibm.com/status/api/notifications/feed.rss"),
+     r"sao paulo|br-sao|us-east|global|all regions", "IBM Cloud outage"),
+    ("oci", "Oracle Cloud", "Nube", r"oracle cloud|\boci\b", ("rss", "https://ocistatus.oraclecloud.com/history.rss"),
+     r"sao paulo|vinhedo|santiago|ashburn|global", "Oracle Cloud outage"),
+    ("m365", "Microsoft 365", "Productividad", r"microsoft 365|office 365|outlook|exchange online|teams\b|sharepoint|onedrive|entra id", None, None,
+     "Microsoft 365 outage"),
+    ("workspace", "Google Workspace", "Productividad", r"google workspace|gmail|google meet", ("gcp", "https://www.google.com/appsstatus/dashboard/incidents.json"),
+     None, "Google Workspace outage"),
+    ("zoom", "Zoom", "Productividad", r"\bzoom\b", ("statuspage", "https://www.zoomstatus.com/api/v2/summary.json"), None, None),
+    ("slack", "Slack", "Productividad", r"\bslack\b", ("slack", "https://slack-status.com/api/v2.0.0/current"), None, None),
+    ("cloudflare", "Cloudflare", "Red y seguridad", r"cloudflare", ("statuspage", "https://www.cloudflarestatus.com/api/v2/summary.json"),
+     r"lima|\blim\b|sao paulo|\bgru\b|santiago|\bscl\b|bogota|\bbog\b|global|dashboard|dns|cdn|workers|waf", "Cloudflare outage"),
+    ("akamai", "Akamai", "Red y seguridad", r"akamai", ("statuspage", "https://www.akamaistatus.com/api/v2/summary.json"), None, "Akamai outage"),
+    ("okta", "Okta", "Red y seguridad", r"\bokta\b", None, None, "Okta outage"),
+    ("crowdstrike", "CrowdStrike", "Red y seguridad", r"crowdstrike|falcon sensor", None, None, "CrowdStrike outage"),
+    ("visa", "Visa", "Pagos internacionales", r"\bvisa\b", None, None, "Visa outage OR caída Visa"),
+    ("mastercard", "Mastercard", "Pagos internacionales", r"mastercard", None, None, "Mastercard outage OR caída Mastercard"),
+    ("swift", "SWIFT", "Pagos internacionales", r"\bswift\b", None, None, "SWIFT outage OR interrupción SWIFT"),
+    ("github", "GitHub", "Desarrollo", r"github", ("statuspage", "https://www.githubstatus.com/api/v2/summary.json"), None, None),
+    ("atlassian", "Atlassian", "Desarrollo", r"atlassian|jira|confluence", ("statuspage", "https://status.atlassian.com/api/v2/summary.json"), None, None),
+    ("twilio", "Twilio", "Comunicaciones", r"twilio", ("statuspage", "https://status.twilio.com/api/v2/summary.json"), None, None),
+    ("salesforce", "Salesforce", "Productividad", r"salesforce", ("salesforce", "https://api.status.salesforce.com/v1/incidents/active"), None, None),
+    ("cce", "Cámara de Compensación Electrónica (CCE)", "Perú – pagos", r"\bcce\b|camara de compensacion", None, None,
+     "caída CCE transferencias interbancarias"),
+    ("bcrp", "BCRP (LBTR)", "Perú – pagos", r"bcrp|banco central de reserva|\blbtr\b", None, None, "BCRP LBTR interrupción"),
+    ("niubiz", "Niubiz", "Perú – pagos", r"niubiz|visanet", None, None, "caída Niubiz"),
+    ("izipay", "Izipay", "Perú – pagos", r"izipay", None, None, "caída Izipay"),
+    ("yellowpepper", "YellowPepper", "Perú – pagos", r"yellow ?pepper", None, None, "YellowPepper caída OR falla"),
+    ("culqi", "Culqi", "Perú – pagos", r"culqi", None, None, "caída Culqi"),
+    ("pagoefectivo", "PagoEfectivo", "Perú – pagos", r"pagoefectivo|pago efectivo", None, None, "caída PagoEfectivo"),
+    ("unibanca", "Unibanca", "Perú – pagos", r"unibanca", None, None, "caída Unibanca cajeros"),
+    ("bim", "BiM (Pagos Digitales Peruanos)", "Perú – pagos", r"\bbim\b|pagos digitales peruanos", None, None, "caída BiM billetera móvil"),
+    ("reniec", "RENIEC", "Perú – Estado", r"reniec", None, None, "caída RENIEC validación identidad"),
+    ("sunat", "SUNAT", "Perú – Estado", r"sunat", None, None, "caída SUNAT sistema"),
+    ("migraciones", "Migraciones", "Perú – Estado", r"migraciones", None, None, "caída Migraciones sistema"),
+    ("movistar", "Movistar", "Perú – telecomunicaciones", r"movistar|telefonica", None, None, "caída Movistar Perú servicio"),
+    ("claro", "Claro", "Perú – telecomunicaciones", r"\bclaro\b", None, None, "caída Claro Perú servicio"),
+    ("entel", "Entel", "Perú – telecomunicaciones", r"\bentel\b", None, None, "caída Entel Perú servicio"),
+    ("bitel", "Bitel", "Perú – telecomunicaciones", r"\bbitel\b", None, None, "caída Bitel servicio"),
+    ("cavali", "Cavali", "Mercado de valores", r"cavali", None, None, "Cavali interrupción"),
+    ("bvl", "Bolsa de Valores de Lima", "Mercado de valores", r"bolsa de valores de lima|\bbvl\b", None, None, "BVL interrupción"),
+]
+TERCEROS_EXCLUIDOS = {"Okta (HTML/401)", "Downdetector (403: no se lee)", "Reddit (404/429)", "Telegram sin vista pública (t.me/s redirige)"}
+_TERC_SIEMBRA = [False]  # True durante la primera pasada: los incidentes ya abiertos no avisan
+_TERCERO_RE_SERVICIO = re.compile(r"outage|down\b|degrad|disrupt|incident|unavailab|elevated error|increased error|latency|connectivity|"
+                                  r"interrupci|caid|falla|degrad|incidente|no disponible")
+TERCEROS_ESPERA_PRENSA = 45
+_TERCEROS_GN_ULTIMA = [0.0]
+
+
+def _cfg_terceros():
+    c = CONFIG.setdefault("terceros", {})
+    if "lista" not in c:
+        c["lista"] = [{"id": i, "nombre": n, "categoria": cat, "alias": al, "estado": {"tipo": e[0], "url": e[1]} if e else None,
+                       "regiones": reg, "consulta": q} for i, n, cat, al, e, reg, q in TERCEROS_SEMILLA]
+    c.setdefault("min_estado", 5)
+    c.setdefault("min_prensa", 30)
+    return c
+
+
+def _tabla_terceros(con):
+    con.execute("""CREATE TABLE IF NOT EXISTS terceros_incidentes (id TEXT PRIMARY KEY, tercero TEXT, titulo TEXT, estado TEXT, impacto TEXT,
+                   regiones TEXT, servicios TEXT, inicio TEXT, actualizado TEXT, fin TEXT, url TEXT, fuente TEXT, avisado TEXT,
+                   siembra INTEGER DEFAULT 0)""")
+    con.execute("CREATE INDEX IF NOT EXISTS ix_terc_inc_ini ON terceros_incidentes(inicio)")
+
+
+def _terc_estado(txt):
+    t = normalizar(txt or "")
+    if re.search(r"resolv|resuelto|completed|restored|mitigated|closed|postmortem|operating normally|\bended\b", t):
+        return "resuelto"
+    if re.search(r"monitor|recover|fix(ed)? (implemented|deployed)|mitigation", t):
+        return "monitoreando"
+    if re.search(r"identified|identificado", t):
+        return "identificado"
+    return "investigando"
+
+
+def _terc_impacto(txt):
+    t = normalizar(txt or "")
+    if re.search(r"critical|major outage|full outage|\bsev(erity)? ?1\b|caida total|high", t):
+        return "crítico"
+    if re.search(r"major|partial outage|degrad|significant|medium|service disruption|mayor|increased error|elevated error|latenc|connectivity|"
+                 r"unavailab|outage|disruption|interrupci|caida", t):
+        return "mayor"
+    return "menor"
+
+
+def _terc_relevante(t, texto):
+    """Filtro de §15.2: solo regiones y servicios del mapa (un incidente de AWS en Tokio no entra; uno global o en São Paulo, sí)."""
+    if not t.get("regiones"):
+        return True
+    n = normalizar(texto or "")
+    if re.search(t["regiones"], n):
+        return True
+    # sin ninguna región nombrada se considera global
+    return not re.search(r"\b(us|eu|ap|me|af|ca|sa)-[a-z]+-\d\b|tokyo|tokio|singapore|sydney|frankfurt|ireland|mumbai|seoul|london|paris", n)
+
+
+def terceros_registrar(tercero, idinc, titulo, estado, impacto, regiones="", servicios="", inicio=None, actualizado=None, fin=None, url="",
+                       fuente="estado_oficial", siembra=False, ref=None):
+    """Guarda o actualiza un incidente de un tercero y avisa si corresponde (§15.2: abrir, escalar, resolver)."""
+    ref = ref or ahora()
+    siembra = siembra or _TERC_SIEMBRA[0]
+    cid = f"{tercero}|{idinc}"
+    nuevo = None
+    with _db_lock, db() as con:
+        _tabla_terceros(con)
+        previo = con.execute("SELECT * FROM terceros_incidentes WHERE id = ?", (cid,)).fetchone()
+        ini = inicio or iso(ref)
+        con.execute("INSERT OR REPLACE INTO terceros_incidentes VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (cid, tercero, titulo[:200], estado, impacto, regiones[:200], servicios[:200], ini, actualizado or iso(ref),
+                     fin, url, fuente, previo["avisado"] if previo else None, int(bool(siembra) or bool(previo and previo["siembra"]))))
+        if siembra:
+            return None
+        ya = (previo["avisado"] or "") if previo else ""
+        if estado == "resuelto" and "abierto" in ya and "resuelto" not in ya:
+            nuevo = "resuelto"
+        elif estado != "resuelto":
+            if "abierto" not in ya and impacto in ("mayor", "crítico"):
+                nuevo = "abierto"
+            elif "abierto" in ya and impacto == "crítico" and "escalado" not in ya and previo and previo["impacto"] != "crítico":
+                nuevo = "escalado"
+        if nuevo:
+            con.execute("UPDATE terceros_incidentes SET avisado = ? WHERE id = ?", ((ya + "," + nuevo).strip(","), cid))
+    if nuevo:
+        terceros_avisar(cid, nuevo, ref)
+    return nuevo
+
+
+def _terc_nombre(tid):
+    return next((t["nombre"] for t in _cfg_terceros()["lista"] if t["id"] == tid), tid)
+
+
+def terceros_efecto_en_entidades(ref=None):
+    """Entidades con un caso de interrupción abierto en la última hora (evaluador de quejas existente)."""
+    ref = (ref or ahora()).timestamp()
+    with _EVENTOS["lock"]:
+        return sorted(k.split("|", 1)[1] for k, e in _EVENTOS["abiertos"].items()
+                      if k.startswith("quejas|") and e.get("tipo_ev") == "interrupcion" and ref - e.get("ultima_actividad", 0) < 3600)
+
+
+def terceros_avisar(cid, momento, ref=None):
+    """Aviso «Tercero crítico» por matriz de §15.2: impacto del incidente × efecto visto en entidades."""
+    with _db_lock, db() as con:
+        r = con.execute("SELECT * FROM terceros_incidentes WHERE id = ?", (cid,)).fetchone()
+    if not r:
+        return
+    ents = terceros_efecto_en_entidades(ref)
+    imp = r["impacto"]
+    nivel = ({"crítico": "Crítico" if ents else "Grave", "mayor": "Grave" if ents else "Medio", "menor": "Medio" if ents else None}[imp])
+    if not nivel:
+        return
+    nombre = _terc_nombre(r["tercero"])
+    donde = f" ({r['regiones']})" if r["regiones"] else ""
+    if momento == "resuelto":
+        titulo, nivel = f"Tercero crítico · {nombre} resuelto", "Leve"
+        texto = f"{nombre}: incidente resuelto{donde}. {r['titulo']}"
+    else:
+        accion = {"abierto": "reporta", "escalado": "escala"}[momento]
+        titulo = f"Tercero crítico · {nombre} {accion} un incidente" + (" con efecto en entidades" if ents else "")
+        texto = f"{nombre} {accion} un incidente de impacto {imp}{donde}: {r['titulo']}. Fuente: {r['fuente'].replace('_', ' ')}."
+        texto += (f" Casos de interrupción abiertos: {', '.join(ents)}." if ents
+                  else " Aún sin quejas de clientes de entidades (alerta temprana).")
+    if r["url"]:
+        texto += f" {r['url']}"
+    if _hay_canal_aviso():
+        enviar_notificacion(titulo, texto[:900], prioridad="high" if nivel in ("Grave", "Crítico") else "default", etiquetas="warning",
+                            tipo="Tercero crítico", nivel=nivel, url=_url_panel() + "#inteligencia")
+
+
+def tercero_causa_sistemica(otras_entidades, ref=None):
+    """Cruce con interrupciones (§15.2): si hay un incidente abierto de un tercero (±60 min) y al menos 2 entidades con caída
+    (esta y otra), el caso es sistémico por tercero con la causa nombrada. Devuelve el texto o None."""
+    try:
+        if otras_entidades < 1:
+            return None
+        ref = ref or ahora()
+        with _db_lock, db() as con:
+            _tabla_terceros(con)
+            r = con.execute("SELECT * FROM terceros_incidentes WHERE siembra = 0 AND estado != 'resuelto' AND impacto IN ('mayor','crítico') "
+                            "AND inicio <= ? AND actualizado >= ? ORDER BY inicio DESC LIMIT 1",
+                            (iso(ref + timedelta(minutes=60)), iso(ref - timedelta(minutes=60)))).fetchone()
+        if not r:
+            return None
+        desde = datetime.fromisoformat(r["inicio"]).astimezone(LIMA)
+        return (f"Coincide con incidente de {_terc_nombre(r['tercero'])}{' ' + r['regiones'] if r['regiones'] else ''} desde las {desde:%H:%M} "
+                f"({r['fuente'].replace('_', ' ')}): causa probable común, evento sistémico por tercero.")
+    except Exception as e:
+        print(f"  Terceros: cruce con interrupciones: {type(e).__name__}: {e}", flush=True)
+        return None
+
+
+# lectores de estado oficial -------------------------------------------------------------------
+
+def _terc_json(url, max_bytes=3 << 20):
+    codigo, cuerpo, cab, trunc = _intel_get(url, max_bytes=max_bytes)
+    return json.loads(cuerpo.decode("utf-8", "replace")) if codigo == 200 else None
+
+
+def terceros_leer_statuspage(t, ref=None):
+    d = _terc_json(t["estado"]["url"]) or {}
+    n = 0
+    for inc in d.get("incidents", [])[:30]:
+        comp = ", ".join(c.get("name", "") for c in inc.get("components", [])[:6])
+        texto = f"{inc.get('name', '')} {comp}"
+        if not _terc_relevante(t, texto):
+            continue
+        n += 1
+        terceros_registrar(t["id"], inc.get("id", inc.get("name", "")[:30]), inc.get("name", ""), _terc_estado(inc.get("status")),
+                           _terc_impacto(inc.get("impact")), comp[:120], comp, inc.get("created_at"), inc.get("updated_at"), None,
+                           inc.get("shortlink", ""), ref=ref)
+    return n
+
+
+def terceros_leer_gcp(t, ref=None):
+    d = _terc_json(t["estado"]["url"]) or []
+    n = 0
+    for inc in d[:40]:
+        if inc.get("end"):
+            ult = inc.get("end")
+        locs = ", ".join((x.get("title") or x.get("id", "")) for x in inc.get("currently_affected_locations", inc.get("affected_locations", []))[:6])
+        prods = ", ".join((x.get("title") or "") for x in inc.get("affected_products", [])[:6]) or inc.get("service_name", "")
+        texto = f"{inc.get('external_desc', '')} {locs} {prods}"
+        if not _terc_relevante(t, texto):
+            continue
+        n += 1
+        terceros_registrar(t["id"], str(inc.get("id", inc.get("number", ""))), (inc.get("external_desc") or inc.get("service_name") or "")[:160],
+                           "resuelto" if inc.get("end") else "investigando", _terc_impacto(inc.get("severity") or inc.get("status_impact")),
+                           locs[:120], prods[:120], inc.get("begin"), inc.get("modified"), inc.get("end"),
+                           ("https://status.cloud.google.com/" + inc["uri"]) if inc.get("uri") else "", ref=ref)
+    return n
+
+
+def terceros_leer_rss(t, ref=None, stream=False):
+    codigo, cuerpo, cab, trunc = _intel_get(t["estado"]["url"], max_bytes=2 << 20)
+    n = 0
+    for it in _feed_items(cuerpo, limite=25):
+        texto = f"{it['titulo']} {it['descripcion'][:300]}"
+        if not _terc_relevante(t, texto) or not _TERCERO_RE_SERVICIO.search(normalizar(texto)):
+            continue
+        if it["fecha"] and datetime.fromisoformat(it["fecha"]) < (ref or ahora()) - timedelta(days=2):
+            continue
+        n += 1
+        terceros_registrar(t["id"], it["link"] or it["titulo"][:60], it["titulo"], _terc_estado(texto), _terc_impacto(texto), "", "",
+                           it["fecha"], it["fecha"], None, it["link"] or "", ref=ref)
+    del cuerpo
+    return n
+
+
+def terceros_leer_slack(t, ref=None):
+    d = _terc_json(t["estado"]["url"]) or {}
+    n = 0
+    for inc in d.get("active_incidents", [])[:10]:
+        n += 1
+        terceros_registrar(t["id"], str(inc.get("id")), inc.get("title", ""), "investigando", "mayor" if inc.get("type") == "outage" else "menor",
+                           "", ", ".join(inc.get("services", [])), inc.get("date_created"), inc.get("date_updated"), None, inc.get("url", ""), ref=ref)
+    return n
+
+
+def terceros_leer_salesforce(t, ref=None):
+    d = _terc_json(t["estado"]["url"]) or []
+    n = 0
+    for inc in d[:20]:
+        n += 1
+        ev = inc.get("IncidentEvents") or []
+        sev = (inc.get("severity") or "").lower()
+        terceros_registrar(t["id"], str(inc.get("id")), "Incidente de Salesforce " + ", ".join(inc.get("instanceKeys", [])[:4]), "investigando",
+                           "mayor" if sev in ("major", "critical") else "menor", "", "", inc.get("createdAt"), inc.get("updatedAt"), None, "", ref=ref)
+    return n
+
+
+def terceros_leer_prensa(t, ref=None):
+    """Comunicados y prensa sobre el tercero (Google News): un incidente se abre con ≥ 2 medios distintos en 30 min o un comunicado del propio tercero."""
+    if not t.get("consulta"):
+        return 0
+    espera = TERCEROS_ESPERA_PRENSA - (time.time() - _TERCEROS_GN_ULTIMA[0])
+    if espera > 0:
+        time.sleep(espera)
+    _TERCEROS_GN_ULTIMA[0] = time.time()
+    f = {"id": "terceros_" + t["id"], "nivel": 3, "region": "global", "idioma": "es"}
+    its = intel_leer_google(f, {}, url=_gn(f"({t['consulta']}) when:1d"))
+    ref = ref or ahora()
+    medios = {}
+    for it in its:
+        txt = normalizar(f"{it['titulo']}")
+        if not re.search(t["alias"], txt) or not _TERCERO_RE_SERVICIO.search(txt) or not it.get("fecha"):
+            continue
+        if datetime.fromisoformat(it["fecha"]) < ref - timedelta(hours=_cfg_terceros()["min_prensa"] / 30):
+            continue
+        medios.setdefault(it.get("medio") or it["fuente"], it)
+    if len(medios) >= 2:
+        it = next(iter(medios.values()))
+        terceros_registrar(t["id"], "prensa|" + f"{ref:%Y%m%d}", it["titulo"], "investigando", "mayor", "", "", iso(ref), iso(ref), None,
+                           it.get("url", ""), fuente="prensa", ref=ref)
+    return len(medios)
+
+
+_TERC_LECTORES = {"statuspage": terceros_leer_statuspage, "gcp": terceros_leer_gcp, "rss": terceros_leer_rss, "aws_rss": terceros_leer_rss,
+                  "rss_stream": terceros_leer_rss, "slack": terceros_leer_slack, "salesforce": terceros_leer_salesforce}
+
+
+def terceros_ciclo(ref=None, solo=None, prensa=True):
+    """Una pasada sobre el mapa de terceros: estado oficial (de a uno) y prensa. Cada tercero se aísla: un fallo no detiene a los demás."""
+    ref = ref or ahora()
+    est = ESTADO.setdefault("terceros", {})
+    with _db_lock, db() as con:
+        _tabla_terceros(con)
+        sembrado = con.execute("SELECT 1 FROM marcas WHERE clave = 'terceros_siembra'").fetchone() if con.execute(
+            "SELECT 1 FROM sqlite_master WHERE name = 'marcas'").fetchone() else None
+    _TERC_SIEMBRA[0] = not sembrado
+    for t in _cfg_terceros()["lista"]:
+        if solo and t["id"] != solo:
+            continue
+        e = t.get("estado")
+        lector = _TERC_LECTORES.get(e["tipo"]) if e else None
+        try:
+            if lector:
+                est[t["id"]] = {"ok": True, "n": lector(t, ref), "ultima": iso(ahora())}
+            elif prensa:
+                est[t["id"]] = {"ok": True, "n": terceros_leer_prensa(t, ref), "ultima": iso(ahora())}
+        except Exception as ex:
+            est[t["id"]] = {"ok": False, "error": f"{type(ex).__name__}: {ex}"[:150], "ultima": iso(ahora())}
+        gc.collect()
+    _TERC_SIEMBRA[0] = False
+    if not sembrado:  # la primera pasada solo toma una foto: los incidentes abiertos entonces no avisan
+        with _db_lock, db() as con:
+            con.execute("CREATE TABLE IF NOT EXISTS marcas (clave TEXT PRIMARY KEY, valor TEXT)")
+            con.execute("UPDATE terceros_incidentes SET siembra = 1")
+            con.execute("INSERT OR REPLACE INTO marcas VALUES ('terceros_siembra', ?)", (iso(ahora()),))
+
+
+def terceros_api():
+    with _db_lock, db() as con:
+        _tabla_terceros(con)
+        inc = [dict(r) for r in con.execute("SELECT * FROM terceros_incidentes WHERE inicio >= ? ORDER BY inicio DESC LIMIT 200",
+                                            (iso(ahora() - timedelta(days=7)),))]
+    est = ESTADO.get("terceros", {})
+    por = {}
+    for i in inc:
+        por.setdefault(i["tercero"], []).append(i)
+    out = []
+    for t in _cfg_terceros()["lista"]:
+        l = por.get(t["id"], [])
+        abiertos = [i for i in l if i["estado"] != "resuelto"]
+        sem = "rojo" if any(i["impacto"] == "crítico" for i in abiertos) else "amarillo" if abiertos else "verde"
+        out.append({"id": t["id"], "nombre": t["nombre"], "categoria": t["categoria"], "semaforo": sem, "abiertos": len(abiertos), "total_7d": len(l),
+                    "lector": bool(t.get("estado")), "estado": est.get(t["id"], {})})
+    return {"terceros": out, "incidentes": inc[:50]}
+
+
+_TERC_RELOJ = {"estado": 0.0, "prensa": 0.0, "i": 0}
+
+
+def terceros_paso():
+    """Llamada por el hilo cada 30 s: estado oficial cada 5 min; prensa de un tercero cada 90 s (rotando, para no saturar a Google)."""
+    if not CONFIG.get("terceros", {}).get("activo", True):
+        return
+    ahora_ = time.time()
+    if ahora_ - _TERC_RELOJ["estado"] >= _cfg_terceros()["min_estado"] * 60:
+        _TERC_RELOJ["estado"] = ahora_
+        terceros_ciclo(prensa=False)
+    if ahora_ - _TERC_RELOJ["prensa"] >= 90:
+        _TERC_RELOJ["prensa"] = ahora_
+        sin_estado = [t for t in _cfg_terceros()["lista"] if t.get("consulta") and (not t.get("estado") or t["estado"]["tipo"] in ("rss", "gcp"))]
+        if sin_estado:
+            t = sin_estado[_TERC_RELOJ["i"] % len(sin_estado)]
+            _TERC_RELOJ["i"] += 1
+            try:
+                ESTADO.setdefault("terceros", {})["prensa_" + t["id"]] = {"ok": True, "n": terceros_leer_prensa(t), "ultima": iso(ahora())}
+            except Exception as ex:
+                ESTADO.setdefault("terceros", {})["prensa_" + t["id"]] = {"ok": False, "error": f"{type(ex).__name__}: {ex}"[:150], "ultima": iso(ahora())}
 
 # ===== fin del módulo de inteligencia =====
 

@@ -321,6 +321,7 @@ body.lector .solo-admin,body.lector #fuentes button,body.lector .hist-card{displ
         <a href="/api/inteligencia/ioc.csv" class="sub">Exportar IOC (CSV)</a></div>
       <div id="intel-lista" class="sub">Cargando…</div></div>
     <div class="card" id="intel-detalle" hidden></div>
+    <div class="card"><h2>Terceros críticos <span class="sub" style="font-weight:400">· estado oficial, comunicados y prensa; 🟢 sin incidentes · 🟡 degradado · 🔴 caída</span></h2><div id="intel-terc" class="sub"></div></div>
     <div class="card"><h2>Cobertura y fuentes</h2><div id="intel-cob" class="sub"></div></div>
   </div>
 
@@ -1232,6 +1233,8 @@ async function cargarIntel(){
     $('#intel-lista').innerHTML=t.length?t.map(x=>`<div style="padding:8px 0;border-top:1px solid var(--line);cursor:pointer" data-t="${esc(x.id)}"><b>${esc(x.simbolo)} ${esc(x.titulo)}</b> <span class="badge">${x.puntaje}</span>${x.vigilado?' 👁':''}${x.valoracion==='relevante'?' 👍':x.valoracion==='irrelevante'?' 👎':''}<br><span class="sub">${esc(x.tipo)} · ${esc(x.accion)} · ${x.n_fuentes} fuente${x.n_fuentes===1?'':'s'} · hace ${hace(x.ultima)}${x.familia.length?' · '+esc(x.familia.join(', ')):''}${x.kev?' · KEV':''}</span></div>`).join(''):'Sin temas con estos filtros.';
     document.querySelectorAll('#intel-lista [data-t]').forEach(el=>el.onclick=()=>abrirTemaIntel(el.dataset.t));
     const fa=d.familias||{};$('#intel-cob').innerHTML='Temas por familia en 30 días: '+Object.keys(fa).map(f=>`${fa[f]?'':'<b>'}${esc(f.replace(/_/g,' '))}: ${fa[f]}${fa[f]?'':' (sin novedades: revisar fuentes)</b>'}`).join(' · ')+'<br>'+((d.fuentes||[]).length?`Fuentes: ${d.fuentes.filter(f=>f.ok!==false&&!f.error).length} sin problema, ${d.fuentes.filter(f=>f.error).length} con error`:'')+(d.ia_activa?'':' · IA sin proveedor: se usan reglas');
+    try{const tc=await fetch('/api/terceros').then(r=>r.json());const ic={verde:'🟢',amarillo:'🟡',rojo:'🔴'};
+      $('#intel-terc').innerHTML=(tc.terceros||[]).map(x=>`<span style="display:inline-block;margin:2px 10px 2px 0" title="${esc(x.categoria)}${x.abiertos?' · '+x.abiertos+' incidente(s) abierto(s)':''}">${ic[x.semaforo]||''} ${esc(x.nombre)}</span>`).join('')||'Sin datos.'}catch(e){}
   }catch(e){$('#intel-lista').textContent='No se pudo cargar: '+e}}
 async function abrirTemaIntel(id){INTEL_ABIERTO=id;
   const x=await fetch('/api/inteligencia/tema?id='+encodeURIComponent(id)).then(r=>r.json());const c=$('#intel-detalle');if(x.error){c.hidden=true;return}
