@@ -6439,7 +6439,10 @@ EMPLEO_CIBER = re.compile(r"\b(concurso publico|convocatoria|oferta laboral|vaca
                           r"busca(mos)? (personal|profesionales|analistas?)|puesto de)\b")
 VALIDA_SQL = "COALESCE(valoracion, '') NOT IN ('no_incidente', 'descartada')"
 HECHO_CIBER = re.compile(r"\b(hack\w*|filtr\w*|ransom\w*|ataque|atacad\w*|brecha|expuest\w*|vulnerad\w*|exfiltr\w*|"
-                         r"defac\w*|leak|breach|subasta)\b")
+                         r"defac\w*|leak|breach|subasta|"
+                         # inglés y portugués (reportes de filtraciones, Brasil)
+                         r"leaked|breached|compromised|intrusion|exposed|stolen data|unauthori[sz]ed access|threat actor|"
+                         r"vazament\w*|vazad\w*|invadid\w*|invasao|ataque hacker|dados expostos|sequestro de dados)\b")
 
 
 def evaluar_alerta_ciber(texto, cuenta_peruana=False):
@@ -6722,7 +6725,8 @@ def _registrar_alertas(nuevas, al_panel=False):
 
 EVIDENCIA_CIBER = re.compile(r"ransomware|filtr|hacke|breach|leak|vulnerad|ataque|extorsion|phishing|suplant|fraude|"
                              r"estafa|infect|credencial|malware|troyano|vulnerab|base de datos|dump|robo de|acceso no "
-                             r"autorizado|skimm|clonad|dominio")
+                             r"autorizado|skimm|clonad|dominio|compromised|intrusion|unauthori[sz]ed|stolen|exposed|threat actor|"
+                             r"vazament|vazad|invadid|invasao|dados expostos|sequestro de dados")
 
 
 # ---------------- Ciberseguridad: matriz tipo de evento × verificación, con agravantes y estados ----------------
@@ -6909,7 +6913,9 @@ CIBER_PREVENCION = re.compile(r"\b(para blindar|blindar (el|al|la|los)|se unen|f
 CIBER_EVIDENCIA_FUERTE = re.compile(r"\b(muestra|registros|base de datos|bases de datos|\d+ ?(gb|tb|mb)\b|dump|en venta|"
                                     r"a la venta|vend\w+|foro|darkweb|dark web|ransomware|cifrad\w*|threat actor|actor de "
                                     r"amenaza|exfiltr\w*|credenciales|leak site|reivindic\w*|comunicado|confirm\w*|ataque informatico|"
-                                    r"ciberataque|por (un )?ataque|intrusion|acceso no autorizado|secuestro de datos)\b")
+                                    r"ciberataque|por (un )?ataque|intrusion|acceso no autorizado|secuestro de datos|"
+                                    r"records|database|for sale|stolen|compromised|unauthori[sz]ed access|"
+                                    r"vazament\w*|dados vazados|base de dados|a venda|invadid\w*|ataque hacker)\b")
 CIBER_IA_PROMPT = (
     "Eres analista de ciberseguridad del supervisor bancario del Perú. Decide si la publicación REPORTA un ciberincidente "
     "concreto que afecta a una entidad financiera, de seguros o AFP del Perú (o al supervisor): intrusión, ransomware, "
