@@ -4015,16 +4015,15 @@ def _aporta(caso, h):
     with _db_lock, db() as con:
         _tabla_huellas(con)
         r = con.execute("SELECT huella, fecha FROM huellas_avisos WHERE caso = ?", (caso,)).fetchone()
+    # 17/12/2026 (pedido del analista: todo evento concreto se avisa): un pico que crece o escala y un «Sigue» de un
+    # evento con quejas en los últimos 15 min siempre suenan; ya traen su propio freno (fases del pico, máx. 3 «Sigue»).
+    # Antes se retenían comparando los usuarios de la ventana de 30 min con el acumulado del caso y se perdían olas nuevas.
+    if h.get("tipo") in ("cierre", "ciber", "pico", "recordatorio"):
+        return True, {"cierre": "cierre", "ciber": "ciberseguridad (ya filtrado por estado)",
+                      "pico": "el pico crece o escala", "recordatorio": "el evento sigue activo"}[h["tipo"]]
     if not r:
-        if h.get("tipo") == "recordatorio":
-            # un "Sigue" nunca es el primer aviso: si falta la referencia (caso unido, aviso previo a este control), este
-            # queda como base y se retiene; los siguientes se comparan contra él
-            _guardar_huella(caso, h)
-            return False, "sin referencia del aviso anterior: se toma esta como base"
         return True, "primer aviso del caso"
     p, cuando = json.loads(r[0]), datetime.fromisoformat(r[1]).astimezone(LIMA).strftime("%H:%M")
-    if h.get("tipo") in ("cierre", "ciber"):
-        return True, "cierre" if h.get("tipo") == "cierre" else "ciberseguridad (ya filtrado por estado)"
     if RANGO_NIVEL.get(h.get("nivel"), 0) > RANGO_NIVEL.get(p.get("nivel_max"), 0):
         return True, f"nivel nuevo ({p.get('nivel_max')} → {h.get('nivel')})"
     if h.get("estado") in ("Confirmado", "Reaparece") and h.get("estado") not in p.get("estados", []):
@@ -4224,7 +4223,9 @@ def enviar_notificacion(titulo, mensaje, prioridad="high", etiquetas="rotating_l
         except Exception as e:
             print(f"  Aviso de canal caído por correo fallido: {type(e).__name__}", flush=True)
     _registrar_notificacion(titulo, mensaje, tipo, nivel, enviados, errores, caso, ref)
-    if enviados and caso and huella is not None:
+    # el cierre reinicia la base aunque su aviso no haya salido: si no, el episodio siguiente se compara con el máximo del
+    # anterior (17/12/2026: un «Escala a CRÍTICO» de Banco de la Nación quedó retenido por el Crítico del 15/12)
+    if caso and huella is not None and (enviados or huella.get("tipo") == "cierre"):
         _guardar_huella(caso, {**huella, "nivel": nivel})
     if not enviados:
         raise RuntimeError("; ".join(errores) or "Sin canal de aviso: define NOTIFY_NTFY_TOPIC")
