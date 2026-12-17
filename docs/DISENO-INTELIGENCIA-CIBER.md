@@ -405,7 +405,7 @@ Verificación del 16/12/2026 desde el servidor (VM, la misma red desde la que le
 1. Aviso inmediato (§8): ¿activado por defecto?
 2. Claves gratuitas de AlienVault OTX y MalwareBazaar: ¿se crean? (Las crea e ingresa Adrián.)
 3. Inventario tecnológico (§6): ¿se ajusta la semilla?
-4. Resumen semanal de tendencias y boletín exportable (§5.9): ¿se incluyen en esta etapa o después?
+4. Resumen semanal de tendencias y boletín exportable (§5.9): **incluidos** (16/12/2026), junto con el panorama mensual (§16.3), en la fase 8.
 5. Claves gratuitas opcionales (PhishTank, VulnCheck, GreyNoise): ¿se crean?
 6. Memoria del servidor: si en la fase 2 el módulo no cabe en ~365 MB libres, ¿se sube la VM (más costo) o se reduce el número de fuentes?
 
@@ -471,3 +471,61 @@ El implementador verifica cada fuente en la fase (mismo script de la fase 1) y c
 - Prueba en copia aislada con un incidente simulado de AWS sa-east-1 y quejas simultáneas en 2 bancos → un solo caso sistémico con la causa nombrada; con el incidente solo (sin quejas) → alerta temprana; con un incidente en una región no vigilada → nada.
 - Memoria: sin crecimiento > 20 MB adicional.
 - Sin push ni despliegue sin «sube» de Adrián.
+
+## 16. Fase 8 — Cobertura completa: taxonomía de amenazas, foros especializados y tendencias
+
+Pedido de Adrián (16/12/2026): «todo lo que debo saber y es una amenaza para el sistema financiero y sus operaciones», incluidos foros especializados y tendencias.
+
+### 16.1 Taxonomía de amenazas (campo `familia` en ítems y temas)
+
+Cada tema se clasifica en una o más familias (reglas + IA, §5.3). Sirve para medir tendencias y para comprobar que no haya zonas ciegas.
+
+| Familia (`familia`) | Incluye |
+|---|---|
+| `ransomware` | Cifrado, extorsión, sitios de filtración de grupos |
+| `filtracion_datos` | Bases de clientes expuestas o en venta, accesos vendidos (*initial access brokers*) |
+| `malware_bancario` | Troyanos bancarios de escritorio y **Android** (superposición de pantallas, transferencias automáticas), RAT, infostealers |
+| `fraude_clientes` | Phishing/smishing/vishing, kits de phishing con robo de MFA (*adversary-in-the-middle*), SIM swap, toma de cuentas, fraude de pago autorizado, **fraude en pagos inmediatos (Yape/Plin, Pix)**, fraude con QR, redes de mulas |
+| `ia_ofensiva` | Herramientas de ataque con IA (ARTEX), agentes autónomos, **deepfakes de voz y video** (suplantación de ejecutivos, evasión de verificación de identidad), identidades sintéticas |
+| `vulnerabilidades` | Explotación activa (KEV), equipos de borde (VPN, firewalls), día cero |
+| `cadena_suministro` | Proveedores de software y nube, paquetes maliciosos (npm, PyPI), MSP, terceros críticos (§15) |
+| `disponibilidad` | DDoS, **hacktivismo** (campañas contra bancos o el Estado por motivos políticos o electorales), caídas de terceros |
+| `pagos_tarjetas` | Ataques a redes de pago (SWIFT, cámaras de compensación), skimming, *jackpotting* de cajeros, carding, ataques de BIN |
+| `cripto` | Robos a exchanges, *drainers*, lavado con criptoactivos |
+| `estado_nacion` | Grupos patrocinados por Estados contra el sector financiero (p. ej. Corea del Norte: robos SWIFT y cripto), sanciones |
+| `interno` | Amenaza interna, colusión con empleados |
+| `desinformacion` | Rumores en redes que pueden provocar retiros masivos o pánico (se cruza con el módulo reputacional existente) |
+| `prospectiva` | Riesgos de mediano plazo: computación cuántica («cosechar ahora, descifrar después», migración a criptografía poscuántica), concentración en pocos proveedores de nube, regulación nueva (DORA, NIS2, normas de supervisores) |
+
+**Control de zonas ciegas:** el panel (Sistema) muestra cuántos ítems y temas tuvo cada familia en 30 días. Una familia con 0 ítems en 30 días genera una nota en el resumen semanal («sin novedades de `pagos_tarjetas` en 30 días: revisar fuentes») para que el implementador o el analista añada fuentes.
+
+### 16.2 Foros y comunidades especializadas
+
+**Comunidades abiertas (se leen directamente, gratis):**
+- Hacker News filtrado por palabras clave: `https://hnrss.org/newest?q=bank+OR+breach+OR+ransomware+OR+exploit&points=50` (y consultas por tema vigilado).
+- Reddit: r/netsec, r/cybersecurity, r/blueteamsec, r/msp (alertas tempranas de fallas de proveedores) vía `https://www.reddit.com/r/<sub>/.rss` — Reddit suele bloquear servidores en la nube: verificar; si bloquea, usar Google News `site:reddit.com` o descartar.
+- Lobsters (etiqueta security): `https://lobste.rs/t/security.rss`.
+- Mastodon infosec.exchange (ya en §4.7 bis).
+- Comunidades profesionales: FIRST (foro mundial de equipos de respuesta), SANS Internet Storm Center (ya incluido), OWASP, LACNIC CSIRT / WARP (Latinoamérica), ISACA, FS-ISAC (ya incluido).
+
+**Señales tempranas de herramientas y exploits nuevos (prospectiva tipo ARTEX):**
+- GitHub, API de búsqueda (sin clave: 10 consultas/min; con token gratuito de Adrián: más): repositorios **nuevos o que ganan estrellas rápido** con temas `red-team`, `c2`, `phishing`, `pentest`, `offensive-ai`, `llm-agent` + palabras `bank`, `banking`, `pix`, `android-malware`. Un repositorio ofensivo con > 500 estrellas en 7 días o citado por ≥ 2 fuentes de §4 abre un tema `herramienta`.
+- Exploits públicos para CVE: Exploit-DB `https://www.exploit-db.com/rss.xml` y el índice comunitario de pruebas de concepto en GitHub (`nomi-sec/PoC-in-GitHub`): una CVE del inventario que **gana exploit público** sube de puntaje aunque aún no esté en KEV.
+- Paquetes maliciosos (cadena de suministro de desarrollo): OSV.dev (`https://api.osv.dev`) y GitHub Advisories tipo *malware*, filtrados por paquetes que usen bancos (librerías de pagos, SDK de bancos, autenticación).
+
+**Foros criminales (XSS, Exploit, sucesores de BreachForums, RAMP, canales de Telegram de venta de datos): no se ingresa.** Requieren cuentas, redes .onion y conllevan riesgo legal y operativo. Se cubren **indirectamente** con quienes los vigilan y publican en abierto: VECERT, ransomware.live, RansomLook, canales de Telegram ya vigilados, y cuentas de rastreo (verificar en la fase: FalconFeeds, HackManac, Dark Web Informer, DailyDarkWeb y rastreadores de hacktivismo). La vía completa y legítima es un servicio de pago de inteligencia de amenazas o vigilancia de marca (Recorded Future, Flashpoint, KELA, SOCRadar, Group-IB, Axur): decisión de la SBS, fuera de este alcance.
+
+**Exposición de las entidades en código público (opcional, requiere token gratuito de GitHub):** búsqueda de dominios de entidades peruanas en código público (credenciales, llaves o configuraciones filtradas). Solo se registra la URL y el tipo de hallazgo, nunca el secreto; aviso como `exposicion_peru`.
+
+### 16.3 Tendencias (lo que estaba en §5.9, ahora incluido)
+
+- **Resumen semanal** (lunes 08:00, §5.9): se adelanta a esta etapa. Añade las familias en aumento (variación de temas por familia, 7 y 30 días; región vs. mundo) y las técnicas ATT&CK en aumento.
+- **Panorama mensual** (primer día hábil del mes, 08:00; ntfy + exportable a Word/PDF desde el panel): familias en aumento y en baja, herramientas y técnicas nuevas del mes, incidentes de referencia en la región y en países de referencia, vulnerabilidades críticas aún vigentes del inventario, terceros con más incidentes (§15), qué pidieron los supervisores pares, y **temas sugeridos para la agenda de supervisión** (redactados por la IA, revisados por el analista antes de circular).
+- **Informes anuales y periódicos de referencia** (se detecta su publicación por RSS o Google News y se resumen en español al salir, con lo aplicable a la banca peruana): Verizon DBIR, ENISA Threat Landscape, Microsoft Digital Defense Report, Mandiant M-Trends, CrowdStrike Global Threat Report, IBM Cost of a Data Breach, Sophos State of Ransomware in Financial Services, WEF Global Cybersecurity Outlook, FMI (capítulo de ciberriesgo del Global Financial Stability Report), FS-ISAC Navigator, ESET Security Report Latinoamérica, Kaspersky Panorama de Amenazas Latinoamérica, Fortinet panorama de amenazas por país (cifras del Perú), informes de la OEA y el BID sobre ciberseguridad en la región.
+
+### 16.4 Implementación y aceptación
+
+- `familia` se agrega a `intel_items` e `intel_temas` (lista JSON) y al JSON de la IA (§5.3 paso 4).
+- Nuevas fuentes de §16.2 verificadas desde la VM con `scripts/verificar_fuentes.py`; resultado en §13.
+- Resumen semanal y panorama mensual: generar el texto con datos de la copia aislada y mostrárselo a Adrián antes de activar.
+- Aceptación: cada familia de §16.1 tiene al menos una fuente o consulta que la cubra (tabla de cobertura en §13); prueba retrospectiva de ARTEX: además de Google News, ¿la señal de GitHub o Hacker News lo habría detectado antes que la prensa? (registrar el resultado aunque sea negativo).
