@@ -1,6 +1,6 @@
 # Módulo de inteligencia de ciberseguridad (prospectiva y prevención)
 
-Diseño: 16/12/2026. Estado: **diseño aprobado para implementar por fases**. Lo implementa un modelo de menor costo siguiendo este documento al pie de la letra (§12).
+Diseño: 16/12/2026 · revisión 2 (16/12/2026: restricciones del servidor, confianza, supervisores pares, fuentes nuevas, control de ruido). Estado: **diseño aprobado para implementar por fases**. Lo implementa un modelo de menor costo siguiendo este documento al pie de la letra (§12).
 
 ## 1. Para qué
 
@@ -75,6 +75,18 @@ Todas son gratuitas. Cada URL **se verifica en la fase 1** (§12): la que no res
 - México – CERT-MX (Guardia Nacional) y CONDUSEF alertas de fraude
 - Argentina – CERT.ar / BA-CSIRT; Ecuador – EcuCERT (ARCOTEL); Uruguay – CERTuy; Bolivia – CGII
 
+**Supervisores pares (alto valor para la SBS: qué les piden otros supervisores a sus bancos).** Tipo `aviso_autoridad`, subtipo `supervisor`:
+- EE.UU.: NYDFS (cartas a la industria sobre ciberriesgo, p. ej. amenazas con IA) `https://www.dfs.ny.gov/industry_guidance/industry_letters`; OCC boletines; FFIEC (ciberseguridad); Reserva Federal (SR letters).
+- Europa: BCE/MUS (arriba), Banco de España, BaFin, Banque de France/ACPR, Bank of England/PRA (CBEST), DNB.
+- Asia-Pacífico (referencia de buenas prácticas): MAS Singapur (avisos de ciberseguridad), HKMA.
+- Latinoamérica: CMF Chile (incidentes operacionales reportados y normas), Superintendencia Financiera de Colombia (circulares), Banco Central do Brasil (incidentes de seguridad Pix), CNBV México, BCRA, Superintendencia de Bancos de Ecuador y ASFI Bolivia.
+- Regionales: ASBA (Asociación de Supervisores Bancarios de las Américas), CEMLA, OEA/CICTE (programa de ciberseguridad), BID (informes de ciberseguridad regional).
+- Seguros y pensiones (la SBS también los supervisa): IAIS (temas de ciberriesgo), IOPS.
+
+**Perú (además de PeCERT):** Centro Nacional de Seguridad Digital (gob.pe, alertas), Policía Nacional – DIVINDAT (alertas de fraude), ASBANC (comunicados), Indecopi solo si emite alertas de fraude.
+
+**Otras autoridades de referencia (nivel 1):** Canadá CCCS (avisos, RSS), Australia ASD/ACSC (alertas, RSS), Japón JPCERT/CC, Singapur CSA.
+
 **Internacional financiero (baja frecuencia, alto valor):** FSB, BIS (Comité de Basilea / CPMI), FMI (notas de ciberriesgo), SWIFT (avisos públicos de fraude en pagos).
 
 ### 4.2 Investigación de amenazas — nivel 2 (RSS)
@@ -96,6 +108,11 @@ Todas son gratuitas. Cada URL **se verifica en la fase 1** (§12): la que no res
 - Recorded Future / Insikt: `https://www.recordedfuture.com/research` (buscar RSS)
 - Metabase Q / Ocelot (Latinoamérica): `https://www.metabaseq.com/` (HTML)
 - Kaspersky/ESET en portugués para Brasil (troyanos que luego llegan a Perú)
+- **Malware móvil bancario (muy relevante para Yape, Plin y banca móvil):** ThreatFabric `https://www.threatfabric.com/blogs`, Cleafy Labs, Zimperium zLabs, Lookout.
+- **Explotación de equipos de borde (VPN, firewalls):** Rapid7 (Emerging Threat Reports), watchTowr Labs, Huntress, Arctic Wolf.
+- **Intrusiones con detalle de técnicas (alimenta ATT&CK):** The DFIR Report `https://thedfirreport.com/feed/`.
+- **Latinoamérica:** Axur (Brasil, fraude y marca), Lumu (Colombia), Scitum (México), Kaspersky Latam (español), Fortinet/FortiGuard Labs (panorama de amenazas por país).
+- **Fraude y phishing:** Netcraft, Zscaler ThreatLabz, Group-IB (arriba).
 
 ### 4.3 Prensa especializada — nivel 3 (RSS)
 
@@ -116,6 +133,11 @@ Todas son gratuitas. Cada URL **se verifica en la fase 1** (§12): la que no res
 - NVD API 2.0: `https://services.nvd.nist.gov/rest/json/cves/2.0?lastModStartDate=…` – solo CVSS ≥ 9 y producto del inventario.
 - EPSS (FIRST): `https://api.first.org/data/v1/epss?cve=…` – probabilidad de explotación; prioriza.
 - GitHub Security Advisories: `https://api.github.com/advisories` (opcional).
+- **ENISA EUVD** (base europea de vulnerabilidades, con marca de explotadas): API pública; complementa a NVD.
+- **Lista CVE oficial** (repositorio `CVEProject/cvelistV5`, archivos delta): respaldo cuando NVD se atrasa en enriquecer CVE (pasó en 2024–2025).
+- VulnCheck KEV (comunitario, clave gratuita; más amplio y temprano que el de CISA) – opcional.
+- GreyNoise (etiquetas de escaneo masivo en aumento; API comunitaria limitada) – opcional: anticipa explotación antes del KEV.
+- Shadowserver (panel público por país: equipos vulnerables expuestos en Perú por CVE) – opcional; permite decir «hay N equipos de ese producto vulnerables expuestos en Perú».
 - PSIRT de fabricantes del inventario (RSS): Fortinet `https://www.fortiguard.com/rss/ir.xml`, Cisco `https://sec.cloudapps.cisco.com/security/center/psirtrss20/CiscoSecurityAdvisory.xml`, Palo Alto `https://security.paloaltonetworks.com/rss.xml`, Microsoft MSRC (API de actualizaciones mensuales), Citrix, Ivanti, F5, VMware/Broadcom, Oracle (CPU trimestral), SAP (patch day).
 
 ### 4.5 Ransomware y filtraciones — nivel 4 (rastreadores)
@@ -131,27 +153,45 @@ Todas son gratuitas. Cada URL **se verifica en la fase 1** (§12): la que no res
 - AlienVault OTX (requiere clave gratuita): pulsos con etiquetas `banking`, `latam`, `peru`.
 - MalwareBazaar (requiere Auth-Key gratuita): muestras recientes por familia bancaria.
 
+- **Exposición del Perú (amplía lo existente):** Have I Been Pwned – últimas filtraciones públicas (`https://haveibeenpwned.com/api/v3/breaches`, sin clave) filtradas por dominio `.pe` o nombre de entidad; OpenPhish feed comunitario (`https://openphish.com/feed.txt`) y PhishTank (clave gratuita) filtrados por marcas de entidades peruanas (reusar `marca_imitada`).
+
 Los indicadores **no** se envían en el aviso diario; se muestran en el panel y se exportan (CSV) para el equipo técnico.
 
 ### 4.7 Cuentas en X (vía RSSHub, ya disponible) — nivel 4
 
 Se reutiliza el mecanismo de referentes, en un grupo nuevo `inteligencia`. Candidatas (verificar que existan y publiquen): cuentas de rastreo de ransomware y filtraciones de alcance mundial, investigadores latinoamericanos de ESET/Kaspersky, cuentas oficiales de CISA, FBI, INCIBE, CSIRT Chile, ColCERT. Solo cuentan si otra fuente de nivel 1–3 lo corrobora o si la cuenta es oficial.
 
-### 4.8 Búsquedas en Google News (ya existe `_rss_items`)
+### 4.7 bis Mastodon (infosec.exchange) — nivel 4
+
+Muchos investigadores dejaron X. Mastodon da RSS sin clave: por cuenta (`https://infosec.exchange/@usuario.rss`) y por etiqueta (`https://infosec.exchange/tags/ransomware.rss`, `/tags/threatintel.rss`, `/tags/banking.rss`). Mismo tratamiento que X: corroboración obligatoria.
+
+### 4.8 Búsquedas en Google News (ya existe `_google_news`)
 
 Consultas diarias en es/en/pt, con `when:2d`:
 - `FBI OR CISA alerta herramienta ciberataque bancos`, `"AI" offensive framework banks attack`
 - `ciberataque banco (Chile OR Colombia OR Ecuador OR Bolivia OR Brasil OR Argentina OR México)`
 - `troyano bancario América Latina`, `ransomware banco Europa`, `ataque banco ransomware Estados Unidos`
 - Una consulta por cada **tema vigilado** (§5.4), p. ej. `ARTEX ciberataque`.
+- Portugués: `ataque hacker banco`, `vazamento de dados banco`, `golpe Pix malware`.
+- **Respaldo de sitios que bloquean al servidor** (Cloudflare u otros): consulta `site:dominio` en Google News para esa fuente, o ruta de RSSHub si existe.
+
+### 4.9 Calidad de cada fuente (se mide, no se supone)
+
+Cada fuente lleva su **precisión**: proporción de sus ítems que terminan en temas valorados «útil» o incluidos en el resumen, en 60 días. Una fuente con > 50 ítems y precisión < 5 % baja un nivel de forma automática; con < 1 % se propone desactivarla (en el panel, no sola). Se muestra en Sistema.
 
 ## 5. Funcionamiento
 
 ### 5.1 Lectura
 
-`trabajador_inteligencia()` (hilo nuevo, como `trabajador_referentes`): recorre las fuentes según `cada_min` (nivel 1: 60 min; KEV: 6 h; blogs y prensa: 2 h; Google News: 4 h; X: 3 h), con `http_get`, tiempo límite 30 s y límite de tamaño. Reusa `_rss_items` para RSS/Atom.
+`trabajador_inteligencia()` (hilo nuevo, como `trabajador_referentes`): recorre las fuentes según `cada_min` (nivel 1: 60 min; KEV: 6 h; blogs y prensa: 2 h; Google News: 4 h; X: 3 h), con `http_get`, tiempo límite 30 s y límite de tamaño (2 MB por respuesta).
+- **RSS y Atom:** `_rss_items` solo recorre `<item>` (RSS 2.0). Hay que crear `_feed_items(xml)` que entienda también Atom (`{http://www.w3.org/2005/Atom}entry`, enlaces en `link@href`, fecha en `updated`/`published`) y RDF/RSS 1.0. Rechazar XML con `<!DOCTYPE` o `<!ENTITY` (defensa contra entidades maliciosas).
+- **GET condicional:** guardar `ETag` y `Last-Modified` por fuente y enviar `If-None-Match` / `If-Modified-Since`; un 304 no cuenta como error.
+- **Errores:** reintento con espera creciente (5, 15, 60 min); tras 3 fallos seguidos, la fuente se lee 1 vez cada 6 h hasta que vuelva.
+- **Siembra:** la **primera lectura** de cada fuente solo registra lo que hay (marca `incluido_resumen = 'siembra'`); no genera temas nuevos ni avisos. Así el primer resumen no trae 300 cosas viejas.
+- **Antigüedad:** se ignoran ítems con fecha > 7 días al capturarlos (salvo KEV y temas vigilados). Ítems sin fecha toman la fecha de captura.
+- **Google News:** sus enlaces son redirecciones; el `id` del ítem es sha1 de (título normalizado + medio), no de la URL.
 
-Cada fuente actualiza `ESTADO["intel_fuentes"][id] = {ok, revisado, nuevos, error}` y entra en `vigilar_fuentes()` con umbral de 24 h (una fuente oficial caída por más de un día genera "Fuente caída", sin correo).
+Cada fuente actualiza `ESTADO["intel_fuentes"][id] = {ok, revisado, nuevos, error}` y se muestra en el panel. **No** se envía «Fuente caída» por cada fuente (serían avisos continuos con ~100 fuentes): solo un aviso si (a) CISA KEV o CISA avisos llevan > 24 h sin leerse, o (b) más del 30 % de las fuentes falla a la vez (problema del servidor o de red).
 
 ### 5.2 Almacenamiento
 
@@ -159,9 +199,9 @@ Tabla `intel_items`:
 `id` (sha1 de la URL normalizada), `fuente`, `nivel`, `url`, `titulo`, `texto` (máx. 4000 caracteres), `fecha`, `capturado`, `idioma`, `region` (pe|vecino|referencia|global), `tipo` (§2), `sector_fin` (0/1), `cves` (json), `actores` (json), `herramientas` (json), `tecnicas` (json: IDs ATT&CK validados, §5.6), `paises` (json), `puntaje` (0–100), `tema` (id del tema), `resumen_ia`, `valoracion` (relevante|irrelevante|null), `valorado_por`, `incluido_resumen` (fecha).
 
 Tabla `intel_temas` (agrupa varias publicaciones sobre lo mismo):
-`id`, `titulo`, `tipo`, `primera`, `ultima`, `n_fuentes`, `nivel_max` (el mejor nivel de fuente), `estado` (nuevo|en_desarrollo|estable|archivado), `vigilado` (0/1), `palabras` (json: alias para búsqueda, p. ej. ["artex"]), `resumen`, `que_hacer`, `notas`.
+`id`, `titulo`, `tipo`, `primera`, `ultima`, `n_fuentes`, `nivel_max` (el mejor nivel de fuente), `estado` (nuevo|en_desarrollo|estable|archivado), `vigilado` (0/1), `palabras` (json: alias para búsqueda, p. ej. ["artex"]), `resumen`, `que_hacer`, `notas`, `confianza` (§5.7), `accion_sbs` (§5.8), `huella` (json del último estado avisado, §8), `titulo_es`.
 
-Retención: ítems 180 días; temas vigilados sin límite.
+Retención: texto completo solo para ítems con puntaje ≥ 40; el resto guarda título + 500 caracteres. Ítems con puntaje < 40 se borran a los 30 días; el resto a los 180. Temas vigilados y sus ítems: sin límite. Índices en `intel_items(fecha)`, `intel_items(tema)`, `intel_temas(ultima)`.
 
 ### 5.3 Clasificación y puntaje (sin IA primero, IA después)
 
@@ -174,10 +214,12 @@ Retención: ítems 180 días; temas vigilados sin límite.
    - KEV o explotación activa → +20; producto del inventario → +20
    - tema vigilado → +15; mencionado por ≥ 3 fuentes en 48 h → +15
    - aviso de autoridad sobre amenaza → +15
-4. **IA** (solo ítems con puntaje base ≥ 40, máx. 60 por día): `_ia_post` con el mismo patrón de proveedores y modelos que `_ia_ciberincidente`. Pide JSON: `{relevante: bool, tipo, resumen_es (máx. 60 palabras), por_que_importa (máx. 40), que_revisar: [máx. 3 acciones preventivas genéricas], tema_sugerido, actores, herramientas, tecnicas_attack: [IDs]}`. Las técnicas se validan contra el catálogo (§5.6). Ejemplos tomados de las valoraciones del analista (§7). Si no hay IA: el ítem queda con el puntaje base y un resumen que es el primer párrafo.
+4. **IA — se llama por TEMA, no por ítem** (después del paso 5; solo temas nuevos o con cambio material, puntaje ≥ 40, máx. 40 llamadas por día; se le pasan los títulos y primeros párrafos de hasta 5 ítems del tema): `_ia_post` con el mismo patrón de proveedores y modelos que `_ia_ciberincidente`. Pide JSON: `{relevante: bool, tipo, resumen_es (máx. 60 palabras), por_que_importa (máx. 40), que_revisar: [máx. 3 acciones preventivas genéricas], tema_sugerido, actores, herramientas, tecnicas_attack: [IDs]}`. Las técnicas se validan contra el catálogo (§5.6). Ejemplos tomados de las valoraciones del analista (§7). Si no hay IA: el tema queda con el puntaje base y un resumen que es el primer párrafo de su mejor fuente.
+   - **Inyección de instrucciones:** el texto de las fuentes es dato no confiable. La respuesta de la IA solo se usa si es JSON válido con los campos y tipos esperados; textos truncados a su largo máximo; nunca dispara acciones (no puede subir el nivel por encima de lo que dan las reglas + 1 escalón).
+   - La IA también devuelve `titulo_es` (título del tema en español, máx. 12 palabras) para el panel y el aviso.
 5. **Agrupar en temas:** mismo CVE → mismo tema; mismo nombre de herramienta o actor → mismo tema; si no, similitud de título ≥ 0,5 (función `_similar` ya existe) en 7 días.
 
-Umbral para el resumen diario: tema con puntaje ≥ 60, o tema vigilado con novedades.
+Umbral para el resumen diario: tema con puntaje ≥ 60, o tema vigilado con novedades. **Calibración (fase 3):** con 7 días reales, ajustar pesos y umbral para que el resumen tenga en promedio 2–5 temas por día y nunca más de 8; dejar los valores en `CONFIG["inteligencia"]["puntaje"]` y anotarlos en §13. Ejemplo que debe pasar: incidente en un banco chileno reportado por una sola fuente de prensa (nivel 3 + sector + vecino = 55) → subir región «vecino» a +25 o bajar el umbral; decidirlo con datos.
 
 ### 5.4 Temas vigilados (prospectiva)
 
@@ -194,14 +236,35 @@ Cuando el módulo de incidentes abre un caso de ciberseguridad en Perú, se busc
 
 ATT&CK no es fuente de novedades: es el vocabulario común para clasificarlas.
 
-- **Catálogo:** `enterprise-attack.json` (STIX 2.1) del repositorio oficial `mitre-attack/attack-stix-data` en GitHub; también `mobile-attack.json` (troyanos bancarios en Android). Se descarga al arrancar si no existe y se renueva cada 30 días; se guarda en `/data/attack/`. Se extraen a una tabla `attack_catalogo`: `id` (p. ej. T1190, T1078.004), `nombre`, `tactica(s)`, `tipo` (tecnica|grupo|software|mitigacion), `alias` (json), `mitigaciones` (json de M-IDs), `url`.
+- **Catálogo:** `enterprise-attack.json` (STIX 2.1) del repositorio oficial `mitre-attack/attack-stix-data` en GitHub; también `mobile-attack.json` (troyanos bancarios en Android). **No se procesa en el servidor:** la VM tiene 952 MB de RAM (≈ 365 MB libres) y el JSON de ATT&CK (~45 MB) ocupa varios cientos de MB al cargarlo. Se crea un script `scripts/attack_catalogo.py` que se corre **en la Mac** (o en el build de Docker), lee los JSON oficiales y genera `attack_catalogo.json` compacto (solo id, nombre, tácticas, alias, mitigaciones, url; < 2 MB), que se versiona en el repo. ATT&CK publica 2 versiones al año: se regenera cuando salga una nueva (el módulo avisa en el panel si `attack-stix-data` tiene versión más nueva que la del catálogo). El servidor carga el compacto en una tabla `attack_catalogo`: `id` (p. ej. T1190, T1078.004), `nombre`, `tactica(s)`, `tipo` (tecnica|grupo|software|mitigacion), `alias` (json), `mitigaciones` (json de M-IDs), `url`.
 - **Asignación:** (1) por reglas, si el texto cita un ID (`T\d{4}(\.\d{3})?`); (2) por la IA (§5.3 paso 4), máximo 5 técnicas por ítem. **Solo se guardan IDs que existen en el catálogo**; los demás se descartan. Un tema acumula las técnicas de sus ítems.
 - **Alias de actores y herramientas:** los `alias` de grupos y software del catálogo alimentan la extracción de actores/herramientas (§5.3 paso 2) y la agrupación en temas (§5.3 paso 5): publicaciones que usan nombres distintos del mismo grupo caen en el mismo tema.
 - **"Qué revisar":** a cada técnica se le adjuntan sus mitigaciones del catálogo (nombre en español traducido por la IA una sola vez y guardado). La IA las usa para redactar las acciones preventivas del tema.
 - **Incidentes del Perú:** el módulo actual también asigna técnicas a los casos de ciberseguridad (misma función), para comparar lo local con lo internacional y para el enlace del §5.5 (coincidencia de técnicas como criterio adicional).
-- **Limitaciones:** la asignación por IA es aproximada (indicativa, para tendencias). ATT&CK cubre intrusiones a la entidad, no fraude a clientes (estafas, suplantación, robo de cuentas): ese tipo de amenaza se sigue clasificando con las categorías propias del monitor.
+- **Limitaciones:** la asignación por IA es aproximada (indicativa, para tendencias). ATT&CK cubre intrusiones a la entidad, no fraude a clientes (estafas, suplantación, robo de cuentas): ese tipo de amenaza se sigue clasificando con las categorías propias del monitor. En la fase 1, revisar si MITRE publicó un marco específico de fraude financiero y, si existe en formato abierto, evaluarlo para esa parte.
 - **Panel:** en la pestaña Inteligencia, cuadro "Técnicas más vistas (30 días)" por táctica, con variación frente a los 30 días previos y separación región/mundo; en cada tema, chips con las técnicas (enlace a attack.mitre.org).
 - **Aviso diario:** no lista técnicas (ruido); solo si una técnica sube con fuerza en la región se incluye una línea: «En aumento en la región: robo de credenciales en la nube (T1078.004), 7 temas en 30 días».
+
+### 5.7 Confianza del tema (cómo de seguro es lo que se dice)
+
+Se calcula por reglas con las fuentes del tema y se muestra siempre (en el aviso, con un símbolo):
+- **✔ Oficial:** al menos una fuente nivel 1 (autoridad o supervisor).
+- **◆ Investigación:** al menos una fuente nivel 2 con análisis propio.
+- **○ Prensa:** solo nivel 3 (≥ 2 medios independientes).
+- **△ Sin corroborar:** una sola fuente de prensa, o solo redes/rastreadores.
+
+Motivo: ARTEX llegó a Adrián por un resumen de Google que citaba un blog y un video de Facebook. Un tema «△» puede ir en el resumen si es vigilado o de alto impacto, pero marcado como tal, y el módulo sigue buscando corroboración (consulta diaria del tema en Google News y fuentes nivel 1–2).
+
+### 5.8 Acción sugerida para la SBS
+
+La IA (y, sin IA, las reglas) propone una de tres, que el analista puede cambiar en la ficha:
+- **Informativo:** contexto, no requiere acción.
+- **Revisar internamente:** pedir al equipo técnico verificar exposición o controles (p. ej. KEV de un producto del inventario).
+- **Evaluar alerta al sistema:** podría ameritar comunicar a las entidades supervisadas (campaña activa en la región contra banca, herramienta usada contra bancos, aviso de supervisor par). La decisión siempre es del analista; el monitor nunca comunica a terceros.
+
+### 5.9 Resumen semanal de tendencias (prospectiva)
+
+Lunes 08:00, solo si hubo ≥ 3 temas en la semana. Contenido (máx. ~1500 caracteres): los 3 temas de mayor puntaje de la semana, técnicas ATT&CK en aumento (región vs. mundo), actores/familias más activos en la región, vulnerabilidades KEV de productos del inventario aún vigentes, y qué pidieron los supervisores pares. En el panel, botón **Exportar boletín** (Markdown y Word/PDF) para circular internamente tras revisión.
 
 ## 6. Inventario tecnológico (para priorizar vulnerabilidades)
 
@@ -215,14 +278,16 @@ Igual que en alertas de ciberseguridad: en cada tema, botones **✓ Útil** / **
 
 - **Hora:** 08:00 Lima (fin del horario nocturno). Marca `intel_resumen|AAAA-MM-DD`; no se repite. Solo se guarda la marca si se entregó (como el resto).
 - **Solo si hay novedades** (≥ 1 tema sobre el umbral). Si no hay, no se envía nada.
+- **Sin repeticiones:** un tema ya avisado vuelve a salir solo con **cambio material** respecto de su `huella`: sube la confianza (p. ej. de △ a ✔), aparece Perú o un país vecino, se suma un KEV o un producto del inventario, sube el nivel, o se publican indicadores/mitigaciones oficiales. Se presenta como «Actualización: …».
+- **Tope:** máx. 6 temas por aviso, ordenados por puntaje; el resto como «y N más en el panel».
 - **Canal:** ntfy, `tipo="Inteligencia"`, nivel = el mayor de los temas, sin correo (excluir en `_va_a_correo`).
 - **Formato** (máx. ~1500 caracteres; el detalle está en el panel):
 
 ```
 Inteligencia ciber · 17/12 · 3 novedades
-🔴 ARTEX (herramienta IA de intrusión) — CISA publica indicadores; usada contra bancos en Brasil y México. Revisar: accesos VPN expuestos, credenciales cloud.
-🟠 CVE-2026-XXXX Fortinet FortiOS — explotada activamente (KEV). Revisar: parche y exposición a internet.
-🟡 Chile: troyano bancario «X» en campaña contra clientes de banca móvil. Revisar: alertas a clientes.
+🔴 ✔ ARTEX (herramienta IA de intrusión) — Actualización: CISA publica indicadores; usada contra bancos en Brasil y México. Revisar: accesos VPN expuestos, credenciales cloud. → Evaluar alerta al sistema
+🟠 ✔ CVE-2026-XXXX Fortinet FortiOS — explotada activamente (KEV). Revisar: parche y exposición a internet. → Revisar internamente
+🟡 ◆ Chile: troyano bancario «X» en campaña contra clientes de banca móvil. Revisar: alertas a clientes. → Informativo
 Exposición Perú (24 h): 2 dominios que imitan, 0 víctimas de ransomware.
 Más: https://…/#inteligencia
 ```
@@ -244,22 +309,26 @@ Pestaña nueva **"Inteligencia"** (junto a Ciberseguridad):
 
 ## 11. Costo y carga
 
-- ~70 fuentes; ~400–800 ítems nuevos por día; texto truncado a 4000 caracteres: < 5 MB/día en SQLite.
-- IA: ≤ 60 llamadas por día, con proveedores gratuitos ya configurados.
-- Red: lecturas escalonadas (desfase inicial aleatorio por fuente) para no saturar la VM.
+- ~100 fuentes; ~400–800 ítems nuevos por día. Con la retención de §5.2: ~1–2 MB/día; < 150 MB en régimen. Vigilar el tamaño de `quejas.db` (respaldos).
+- **Memoria (VM de 952 MB):** leer fuentes **una a la vez**, nunca en paralelo; no cargar respuestas > 2 MB; `del` + `gc.collect()` tras cada fuente (como `revisar_fuentes_ciber`); nada de librerías nuevas pesadas (sin feedparser, pandas ni BeautifulSoup: `xml.etree` y `re`). Medir RSS del proceso antes/después en la fase 2; si sube > 50 MB, corregir antes de seguir.
+- IA: ≤ 40 llamadas por día (por tema), con proveedores gratuitos ya configurados.
+- Red: lecturas escalonadas (desfase inicial aleatorio por fuente) y GET condicional.
 
 ## 12. Plan de implementación (para el modelo que ejecute)
 
 Reglas para quien implemente:
-- Todo en `server.py` e `index.html`, siguiendo el estilo existente (funciones con docstring en español, `with _db_lock, db() as con`, `http_get`, `ESTADO`, `enviar_notificacion`).
+- Todo en `server.py` e `index.html`, siguiendo el estilo existente (funciones con docstring en español, `with _db_lock, db() as con`, `http_get`, `ESTADO`, `enviar_notificacion`). Los valores por defecto de configuración se declaran con el patrón existente `CONFIG.setdefault("inteligencia", {})…` (no existe `CONFIG_DEFECTO`). Funciones existentes a reutilizar: `_google_news`, `_rss_items` (ampliar como `_feed_items`), `_similar`, `normalizar`, `marca_imitada`, `_ia_proveedores` / `_ia_falta_clave` / `_ia_modelos` / `_ia_post` (patrón en `_ia_ciberincidente`), `valorar_notificacion`, `_va_a_correo` (excluir tipo "Inteligencia").
+- **No cambiar el comportamiento de los módulos existentes** (quejas, interrupciones, ciberseguridad, FEN). Antes de cada commit: `python3 -c "import ast; ast.parse(open('server.py').read())"`, prueba de sintaxis del JS de `index.html` con node, y arrancar el servidor en la copia aislada verificando que `/` responde y que `/api/ciber` sigue igual.
 - Probar **solo en copia aislada**, en la VM (`ssh -i ~/.ssh/monitor_azure adrian@136.114.162.86`, siempre con `timeout`): `D=$(mktemp -d)`; `docker cp monitor-monitor-1:/app $D/t`; copiar encima el `server.py` nuevo y el script de prueba; respaldar la base con `sqlite3.backup` dentro del contenedor a `/tmp/copia.db` y `docker cp` a `$D/quejas.db`, más `/data/config.json`; ejecutar `docker run --rm -e DATA_DIR=/d -e NOTIFY_NTFY_TOPIC= -v $D:/d -v $D/t:/t -w /t --entrypoint python3 <imagen del contenedor> /t/prueba.py` (añadir `--env-file /opt/monitor/monitor.env` solo si la prueba necesita IA). El script importa `server.py` con importlib y reemplaza `enviar_notificacion` y `_hay_canal_aviso`. Borrar `$D` al terminar.
 - Hacer commit local por fase. **No hacer push ni desplegar sin un "sube" explícito de Adrián.**
 - No escribir secretos en el repositorio; las claves (OTX, MalwareBazaar) van en `/opt/monitor/monitor.env` y las ingresa Adrián.
 
+**Fase 0 — Catálogo ATT&CK (en la Mac, 1 commit).** `scripts/attack_catalogo.py` + `attack_catalogo.json` compacto (§5.6).
+
 **Fase 1 — Fuentes (1 commit).**
 1. Script de verificación que lee cada URL de §4 y reporta: código HTTP, formato detectado, nº de ítems, fecha del más reciente. Ejecutar desde la VM (red del servidor).
 2. Corregir URLs, buscar el RSS real de las marcadas "buscar RSS", descartar las que no sirvan. Registrar el resultado en §13 de este documento.
-3. Guardar la lista final en `CONFIG_DEFECTO["inteligencia"]["fuentes"]`.
+3. Guardar la lista final en `CONFIG.setdefault("inteligencia", {}).setdefault("fuentes", [...])`.
 
 **Fase 2 — Lectura y almacenamiento (1 commit).** `_tabla_intel(con)`, lectores `intel_leer_rss`, `intel_leer_kev`, `intel_leer_ransomware`, `intel_leer_google`, `trabajador_inteligencia`, integración con `vigilar_fuentes`. Prueba: 24 h simuladas en copia → conteo por fuente sin errores.
 
@@ -272,7 +341,8 @@ Reglas para quien implemente:
 **Fase 6 — Panel (1 commit).** §9 y enlace con casos §5.5.
 
 **Criterios de aceptación finales:**
-- Si se hubiera ejecutado en noviembre de 2026, ARTEX aparece en el resumen del día de la alerta del FBI (o del día siguiente).
+- **Prueba retrospectiva:** con Google News acotado por fechas (`after:2026-11-01 before:2026-12-01`) y las fuentes que conserven historial (KEV, CISA, RSS con muchos ítems), simular noviembre de 2026: ARTEX debe aparecer en el resumen del día de la alerta del FBI (o del día siguiente) con confianza ✔ o ◆.
+- La memoria del proceso no crece más de 50 MB con el módulo activo (medido 24 h).
 - Un día sin novedades sobre el umbral no genera aviso.
 - Ningún aviso supera ~1500 caracteres; ningún aviso de inteligencia va por correo.
 - Ninguna fuente caída detiene el resto.
@@ -286,3 +356,6 @@ Reglas para quien implemente:
 1. Aviso inmediato (§8): ¿activado por defecto?
 2. Claves gratuitas de AlienVault OTX y MalwareBazaar: ¿se crean? (Las crea e ingresa Adrián.)
 3. Inventario tecnológico (§6): ¿se ajusta la semilla?
+4. Resumen semanal de tendencias y boletín exportable (§5.9): ¿se incluyen en esta etapa o después?
+5. Claves gratuitas opcionales (PhishTank, VulnCheck, GreyNoise): ¿se crean?
+6. Memoria del servidor: si en la fase 2 el módulo no cabe en ~365 MB libres, ¿se sube la VM (más costo) o se reduce el número de fuentes?
