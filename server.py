@@ -6561,6 +6561,10 @@ def revisar_referentes_x():
         leidos[h.lower()] = leidos.get(h.lower(), 0) + len(posts)
         peruana = h.lower() in {c.lower() for c in cfg.get("cuentas_peru", [])}
         for p in posts:
+            # aun de una cuenta referente, sin un término de incidente no es alerta (dic. 2026: un hilo sobre
+            # residencias para jubilados salió como «AFP» por decir «pensión»)
+            if not _habla_de_ciberincidente(p["texto"]):
+                continue
             ev = evaluar_alerta_ciber(p["texto"], peruana)
             if ev:
                 nuevas.append({**p, **ev})
@@ -7016,6 +7020,11 @@ def valorar_caso_ciber(caso, valor, usuario, notas=None):
         valorar_alerta_ciber(i, valor, usuario)
 
 
+def _habla_de_ciberincidente(texto):
+    t = normalizar(texto or "")
+    return bool(HECHO_CIBER.search(t) or EVIDENCIA_CIBER.search(t) or re.search(r"threat|ransom|data ?leak|victim|grupo:", t))
+
+
 def revisar_alertas_ciber_existentes(dias=30):
     """Pasa por el filtro nuevo las alertas ya guardadas que vinieron de usuarios comunes o medios (no de cuentas
     referentes ni de fuentes de inteligencia): las que no son incidente quedan «descartada» (reversible)."""
@@ -7027,9 +7036,12 @@ def revisar_alertas_ciber_existentes(dias=30):
     descartadas, casos = 0, set()
     for f in filas:
         cuenta = (f["cuenta"] or "").lower()
-        if not cuenta.startswith("@") or cuenta in referentes:
+        if not cuenta.startswith("@"):
             continue
-        v, motivo = filtrar_ciberincidente(f["id"], f["texto"])
+        if cuenta in referentes:
+            v, motivo = _habla_de_ciberincidente(f["texto"]), "no menciona un ciberincidente"
+        else:
+            v, motivo = filtrar_ciberincidente(f["id"], f["texto"])
         if not v:
             with _db_lock, db() as con:
                 con.execute("UPDATE alertas_ciber SET valoracion = 'descartada', valorado_por = 'monitor', valorado = ?, "
