@@ -156,7 +156,7 @@ Cada fuente actualiza `ESTADO["intel_fuentes"][id] = {ok, revisado, nuevos, erro
 ### 5.2 Almacenamiento
 
 Tabla `intel_items`:
-`id` (sha1 de la URL normalizada), `fuente`, `nivel`, `url`, `titulo`, `texto` (máx. 4000 caracteres), `fecha`, `capturado`, `idioma`, `region` (pe|vecino|referencia|global), `tipo` (§2), `sector_fin` (0/1), `cves` (json), `actores` (json), `herramientas` (json), `paises` (json), `puntaje` (0–100), `tema` (id del tema), `resumen_ia`, `valoracion` (relevante|irrelevante|null), `valorado_por`, `incluido_resumen` (fecha).
+`id` (sha1 de la URL normalizada), `fuente`, `nivel`, `url`, `titulo`, `texto` (máx. 4000 caracteres), `fecha`, `capturado`, `idioma`, `region` (pe|vecino|referencia|global), `tipo` (§2), `sector_fin` (0/1), `cves` (json), `actores` (json), `herramientas` (json), `tecnicas` (json: IDs ATT&CK validados, §5.6), `paises` (json), `puntaje` (0–100), `tema` (id del tema), `resumen_ia`, `valoracion` (relevante|irrelevante|null), `valorado_por`, `incluido_resumen` (fecha).
 
 Tabla `intel_temas` (agrupa varias publicaciones sobre lo mismo):
 `id`, `titulo`, `tipo`, `primera`, `ultima`, `n_fuentes`, `nivel_max` (el mejor nivel de fuente), `estado` (nuevo|en_desarrollo|estable|archivado), `vigilado` (0/1), `palabras` (json: alias para búsqueda, p. ej. ["artex"]), `resumen`, `que_hacer`, `notas`.
@@ -174,7 +174,7 @@ Retención: ítems 180 días; temas vigilados sin límite.
    - KEV o explotación activa → +20; producto del inventario → +20
    - tema vigilado → +15; mencionado por ≥ 3 fuentes en 48 h → +15
    - aviso de autoridad sobre amenaza → +15
-4. **IA** (solo ítems con puntaje base ≥ 40, máx. 60 por día): `_ia_post` con el mismo patrón de proveedores y modelos que `_ia_ciberincidente`. Pide JSON: `{relevante: bool, tipo, resumen_es (máx. 60 palabras), por_que_importa (máx. 40), que_revisar: [máx. 3 acciones preventivas genéricas], tema_sugerido, actores, herramientas}`. Ejemplos tomados de las valoraciones del analista (§7). Si no hay IA: el ítem queda con el puntaje base y un resumen que es el primer párrafo.
+4. **IA** (solo ítems con puntaje base ≥ 40, máx. 60 por día): `_ia_post` con el mismo patrón de proveedores y modelos que `_ia_ciberincidente`. Pide JSON: `{relevante: bool, tipo, resumen_es (máx. 60 palabras), por_que_importa (máx. 40), que_revisar: [máx. 3 acciones preventivas genéricas], tema_sugerido, actores, herramientas, tecnicas_attack: [IDs]}`. Las técnicas se validan contra el catálogo (§5.6). Ejemplos tomados de las valoraciones del analista (§7). Si no hay IA: el ítem queda con el puntaje base y un resumen que es el primer párrafo.
 5. **Agrupar en temas:** mismo CVE → mismo tema; mismo nombre de herramienta o actor → mismo tema; si no, similitud de título ≥ 0,5 (función `_similar` ya existe) en 7 días.
 
 Umbral para el resumen diario: tema con puntaje ≥ 60, o tema vigilado con novedades.
@@ -189,6 +189,19 @@ Lista que el analista mantiene (panel, botón "Vigilar este tema"). Se siembra c
 ### 5.5 Enlace con incidentes
 
 Cuando el módulo de incidentes abre un caso de ciberseguridad en Perú, se buscan temas de los últimos 90 días con la misma herramienta, actor, CVE o técnica. Si hay coincidencia, la ficha del caso muestra "Posible relación: tema ARTEX" (sin afirmarlo en el aviso).
+
+### 5.6 MITRE ATT&CK (clasificación de técnicas)
+
+ATT&CK no es fuente de novedades: es el vocabulario común para clasificarlas.
+
+- **Catálogo:** `enterprise-attack.json` (STIX 2.1) del repositorio oficial `mitre-attack/attack-stix-data` en GitHub; también `mobile-attack.json` (troyanos bancarios en Android). Se descarga al arrancar si no existe y se renueva cada 30 días; se guarda en `/data/attack/`. Se extraen a una tabla `attack_catalogo`: `id` (p. ej. T1190, T1078.004), `nombre`, `tactica(s)`, `tipo` (tecnica|grupo|software|mitigacion), `alias` (json), `mitigaciones` (json de M-IDs), `url`.
+- **Asignación:** (1) por reglas, si el texto cita un ID (`T\d{4}(\.\d{3})?`); (2) por la IA (§5.3 paso 4), máximo 5 técnicas por ítem. **Solo se guardan IDs que existen en el catálogo**; los demás se descartan. Un tema acumula las técnicas de sus ítems.
+- **Alias de actores y herramientas:** los `alias` de grupos y software del catálogo alimentan la extracción de actores/herramientas (§5.3 paso 2) y la agrupación en temas (§5.3 paso 5): publicaciones que usan nombres distintos del mismo grupo caen en el mismo tema.
+- **"Qué revisar":** a cada técnica se le adjuntan sus mitigaciones del catálogo (nombre en español traducido por la IA una sola vez y guardado). La IA las usa para redactar las acciones preventivas del tema.
+- **Incidentes del Perú:** el módulo actual también asigna técnicas a los casos de ciberseguridad (misma función), para comparar lo local con lo internacional y para el enlace del §5.5 (coincidencia de técnicas como criterio adicional).
+- **Limitaciones:** la asignación por IA es aproximada (indicativa, para tendencias). ATT&CK cubre intrusiones a la entidad, no fraude a clientes (estafas, suplantación, robo de cuentas): ese tipo de amenaza se sigue clasificando con las categorías propias del monitor.
+- **Panel:** en la pestaña Inteligencia, cuadro "Técnicas más vistas (30 días)" por táctica, con variación frente a los 30 días previos y separación región/mundo; en cada tema, chips con las técnicas (enlace a attack.mitre.org).
+- **Aviso diario:** no lista técnicas (ruido); solo si una técnica sube con fuerza en la región se incluye una línea: «En aumento en la región: robo de credenciales en la nube (T1078.004), 7 temas en 30 días».
 
 ## 6. Inventario tecnológico (para priorizar vulnerabilidades)
 
@@ -252,7 +265,7 @@ Reglas para quien implemente:
 
 **Fase 3 — Clasificación, puntaje, temas (1 commit).** Reglas §5.3 pasos 1–3 y 5; temas §5.2; tema vigilado ARTEX sembrado. Prueba: con los ítems de la fase 2, listar los 20 temas de mayor puntaje y revisar a mano que no haya marketing ni duplicados.
 
-**Fase 4 — IA y retroalimentación (1 commit).** §5.3 paso 4 y §7. Prueba: 30 ítems; comparar con juicio manual; ≥ 80 % de acuerdo.
+**Fase 4 — IA, ATT&CK y retroalimentación (1 commit).** §5.3 paso 4, §5.6 y §7. Prueba adicional: todas las técnicas guardadas existen en el catálogo; ARTEX recibe técnicas coherentes (acceso inicial / credenciales). Prueba: 30 ítems; comparar con juicio manual; ≥ 80 % de acuerdo.
 
 **Fase 5 — Aviso diario e inmediato (1 commit).** §8. Prueba: generar el texto del resumen con datos de la copia y mostrarlo a Adrián antes de activar.
 
