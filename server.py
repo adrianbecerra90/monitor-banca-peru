@@ -6458,6 +6458,12 @@ def evaluar_alerta_ciber(texto, cuenta_peruana=False):
     peru_victima = (CONTEXTO_PE.search(normalizar(cabecera)) is not None or "🇵🇪" in cabecera
                     or bool(pais and CONTEXTO_PE.search(pais.group(2))))
     monitoreadas = detectar_bancos(texto, peru)
+    # informe consolidado de varios países (p.ej. VECERT «CONSOLIDATED MULTI-COUNTRY REPORT» con una fila de banderas):
+    # Perú es uno más y «insurance» o «banking» describen víctimas de otros países; solo vale si nombra una entidad nuestra
+    banderas = len(re.findall(r"[\U0001F1E6-\U0001F1FF]{2}", cabecera[:400]))
+    if not monitoreadas and (banderas >= 3 or re.search(r"multi-?country|consolidated|country-specific|varios paises|"
+                                                         r"multipais|consolidado", normalizar(cabecera[:600]))):
+        return None
     # proveedor que pertenece a una entidad monitoreada (Izipay → Interbank): su incidente es también de esa entidad
     for prov, ents in CONFIG.get("ciber", {}).get("proveedores_vinculados", {"Izipay": ["Interbank"]}).items():
         if re.search(r"(?<![a-z0-9])" + re.escape(normalizar(prov)) + r"(?![a-z0-9])", t):
