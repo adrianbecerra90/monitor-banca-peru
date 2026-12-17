@@ -15195,10 +15195,16 @@ def terceros_registrar(tercero, idinc, titulo, estado, impacto, regiones="", ser
         ya = (previo["avisado"] or "") if previo else ""
         # al momento solo se avisa cuando el incidente del proveedor coincide con caídas en entidades (efecto confirmado en el
         # sistema financiero); sin efecto, va al resumen de inteligencia de las 12:00 (dic. 2026, pedido del analista)
-        if estado == "resuelto" and "efecto" in ya and "resuelto" not in ya:
+        # excepción prospectiva (17/12/2026, pedido del analista): un incidente crítico que el proveedor publica en su página de
+        # estado oficial (ya filtrado por las regiones y servicios que usan las entidades) suena al momento aunque aún no
+        # haya quejas: es la señal más anticipada de una caída
+        if estado == "resuelto" and ("efecto" in ya or "abierto" in ya) and "resuelto" not in ya:
             nuevo = "resuelto"
         elif estado != "resuelto" and impacto in ("mayor", "crítico") and "efecto" not in ya and efecto:
             nuevo = "efecto"
+        elif estado != "resuelto" and impacto == "crítico" and fuente == "estado_oficial" and "abierto" not in ya \
+                and "efecto" not in ya:
+            nuevo = "abierto"
         if nuevo:
             con.execute("UPDATE terceros_incidentes SET avisado = ? WHERE id = ?", ((ya + "," + nuevo).strip(","), cid))
     if nuevo:

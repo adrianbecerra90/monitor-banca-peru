@@ -580,3 +580,5 @@ Decisión de Adrián (16/12/2026): vigilar directamente dónde se venden o publi
 | Resumen semanal (lunes) y panorama mensual (primer día hábil) | Activos |
 
 Los avisos inmediatos de inteligencia (§8) quedan apagados (`inteligencia.inmediato = false`): todo va en el resumen de las 12:00.
+
+Ajustes del 17/12/2026 (avisos prospectivos): (a) un incidente **crítico** publicado en la página de estado oficial de un proveedor crítico (ya filtrado por las regiones y servicios que usan las entidades) suena al momento aunque aún no haya quejas (Grave), y vuelve a sonar como «con efecto en entidades» (Crítico) si luego aparecen caídas; los incidentes mayores sin efecto y los que solo trae la prensa siguen en el resumen de las 12:00. (b) Señal temprana de caída por quejas que se aceleran bajo el umbral (ver `_senal_temprana`).
