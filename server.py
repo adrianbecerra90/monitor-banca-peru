@@ -4052,6 +4052,55 @@ def _guardar_huella(caso, h):
         con.execute("INSERT OR REPLACE INTO huellas_avisos VALUES (?, ?, ?)", (caso, json.dumps(nueva), iso(ahora())))
 
 
+_NTFY_SALUD = {"fallos": 0, "desde": None, "avisado": 0.0}
+TIPOS_SIN_VALORAR = (None, "Reporte", "Prueba", "Pausa", "Resumen de avisos", "Resumen FEN")
+
+
+def _secreto_avisos():
+    """Clave local para firmar los botones Útil / No útil de los avisos (se crea una vez en el disco de datos)."""
+    ruta = os.path.join(DATOS, ".secreto_avisos")
+    try:
+        with open(ruta, encoding="utf-8") as f:
+            k = f.read().strip()
+        if len(k) >= 32:
+            return k
+    except OSError:
+        pass
+    k = secrets.token_hex(32)
+    with open(ruta, "w", encoding="utf-8") as f:
+        f.write(k)
+    os.chmod(ruta, 0o600)
+    return k
+
+
+def _firma_aviso(ref, util):
+    return hmac.new(_secreto_avisos().encode(), f"{ref}|{util}".encode(), hashlib.sha256).hexdigest()[:24]
+
+
+def valorar_aviso_firmado(ref, util, firma):
+    """Botón Útil / No útil pulsado en la notificación del celular (sin sesión: lo autoriza la firma)."""
+    if util not in ("0", "1") or not re.fullmatch(r"[0-9a-f]{16}", ref or "") or \
+            not hmac.compare_digest(_firma_aviso(ref, util), firma or ""):
+        raise PermissionError("Firma no válida")
+    with _db_lock, db() as con:
+        _tabla_notificaciones(con)
+        r = con.execute("SELECT rowid FROM notificaciones WHERE ref = ?", (ref,)).fetchone()
+    if not r:
+        raise ValueError("Notificación no encontrada")
+    valorar_notificacion(r[0], util == "1", "celular")
+
+
+def _latido(ok=True):
+    """Señal de vida a un vigilante externo (p. ej. healthchecks.io): si el servidor o el monitor se caen, deja de
+    llegar y el vigilante avisa por su cuenta. Sin HEALTHCHECK_URL no hace nada."""
+    url = os.environ.get("HEALTHCHECK_URL", "").strip()
+    if re.fullmatch(r"https://[A-Za-z0-9.-]+/[A-Za-z0-9/_-]{8,120}", url):
+        try:
+            http_get(url + ("" if ok else "/fail"), timeout=10)
+        except Exception as e:
+            print(f"  Latido externo fallido: {type(e).__name__}", flush=True)
+
+
 def enviar_notificacion(titulo, mensaje, prioridad="high", etiquetas="rotating_light", url=None, tipo=None, nivel=None,
                         caso=None, huella=None):
     """Envía el aviso al celular (ntfy); falla si no llegó.
@@ -4082,6 +4131,7 @@ def enviar_notificacion(titulo, mensaje, prioridad="high", etiquetas="rotating_l
         etiquetas = ",".join(x for x in (etiquetas, TIPOS_AVISO.get(tipo, ""),
                                          "nivel-" + normalizar(nivel or "").replace(" ", "-") if nivel else "") if x)
     tema = os.environ.get("NOTIFY_NTFY_TOPIC", "").strip()
+    ref, ntfy_fallo = secrets.token_hex(8), False
     if re.fullmatch(r"[A-Za-z0-9_-]{12,64}", tema):
         servidor = os.environ.get("NOTIFY_NTFY_SERVER", "https://ntfy.sh").rstrip("/")
         titulo_n = (f"[{nivel.upper()}] " if nivel else "") + titulo
@@ -4089,6 +4139,11 @@ def enviar_notificacion(titulo, mensaje, prioridad="high", etiquetas="rotating_l
              "Tags": etiquetas, "Content-Type": "text/plain; charset=utf-8"}
         if url:
             h["Click"] = url
+        if tipo not in TIPOS_SIN_VALORAR:  # valorar desde el celular con un toque (alimenta el aprendizaje)
+            base = _url_panel() + "api/aviso/valorar"
+            h["Actions"] = "; ".join(
+                f"http, {txt}, {base}?r={ref}&u={u}&f={_firma_aviso(ref, u)}, method=POST, headers.X-Monitor=1, clear=true"
+                for txt, u in (("Útil", "1"), ("No útil", "0")))
         token = os.environ.get("NOTIFY_NTFY_TOKEN", "").strip()  # cuenta de ntfy (necesaria para la copia por correo)
         if re.fullmatch(r"tk_[A-Za-z0-9]{20,64}", token):
             h["Authorization"] = f"Bearer {token}"
@@ -4121,25 +4176,45 @@ def enviar_notificacion(titulo, mensaje, prioridad="high", etiquetas="rotating_l
                     http_get(f"{servidor}/{tema}", h, data=cuerpo_ntfy, timeout=30)
             enviados += 1
             _log_aviso("ntfy" + (" + correo" if "Email" in h else ""), titulo, True)
+            _NTFY_SALUD.update(fallos=0, desde=None)
         except Exception as e:
+            ntfy_fallo = True
             errores.append(f"ntfy: {_error_http(e)}")
             _log_aviso("ntfy", titulo, False, _error_http(e))
+            _NTFY_SALUD["fallos"] += 1
+            _NTFY_SALUD["desde"] = _NTFY_SALUD["desde"] or iso(ahora())
+            _NTFY_SALUD["ultimo_error"] = _error_http(e)[:200]
     elif tema:
         _log_aviso("ntfy", titulo, False, "NOTIFY_NTFY_TOPIC no válido (12 a 64 letras, números, - o _)")
-    if _hay_correo() and _va_a_correo(tipo, nivel, titulo, mensaje):
+    # correo: los tipos acordados; y, si el celular (ntfy) falló, también cualquier aviso Grave o Crítico como
+    # respaldo (dic. 2026: 49 avisos perdidos en un día por un token rechazado). FEN sigue solo por celular.
+    respaldo = ntfy_fallo and nivel in ("Grave", "Crítico") and tipo not in ("FEN", "Resumen FEN")
+    if _hay_correo() and (_va_a_correo(tipo, nivel, titulo, mensaje) or respaldo):
         try:
-            enviar_correo(titulo, nivel, etiqueta_txt, mensaje, url)
+            enviar_correo(titulo, nivel, etiqueta_txt,
+                          mensaje + ("\n\n(Copia por correo: el aviso al celular no se pudo entregar.)" if respaldo else ""), url)
             enviados += 1
-            _log_aviso("correo", titulo, True)
+            _log_aviso("correo" + (" (respaldo)" if respaldo else ""), titulo, True)
         except Exception as e:
             errores.append(f"correo: {type(e).__name__}: {str(e)[:120]}")
             _log_aviso("correo", titulo, False, f"{type(e).__name__}: {str(e)[:120]}")
-    _registrar_notificacion(titulo, mensaje, tipo, nivel, enviados, errores, caso)
+    # el canal del celular lleva 3 fallos seguidos: un correo (cada 6 h como máximo) para que se sepa
+    if _NTFY_SALUD["fallos"] >= 3 and time.time() - _NTFY_SALUD["avisado"] > 6 * 3600 and _hay_correo():
+        _NTFY_SALUD["avisado"] = time.time()
+        try:
+            enviar_correo("Los avisos al celular (ntfy) no se están entregando", "Grave", "🏷️ Sistema",
+                          f"{_NTFY_SALUD['fallos']} avisos seguidos no llegaron al celular desde "
+                          f"{datetime.fromisoformat(_NTFY_SALUD['desde']).astimezone(LIMA):%d/%m %H:%M}.\n"
+                          f"Último error: {_NTFY_SALUD.get('ultimo_error', '')}\nLos Graves y Críticos se copian por correo "
+                          f"mientras tanto. Revisar la configuración de ntfy en el servidor.\n\nMás información: {_url_panel()}")
+        except Exception as e:
+            print(f"  Aviso de canal caído por correo fallido: {type(e).__name__}", flush=True)
+    _registrar_notificacion(titulo, mensaje, tipo, nivel, enviados, errores, caso, ref)
     if enviados and caso and huella is not None:
         _guardar_huella(caso, {**huella, "nivel": nivel})
     if not enviados:
         raise RuntimeError("; ".join(errores) or "Sin canal de aviso: define NOTIFY_NTFY_TOPIC")
-    if tipo not in (None, "Reporte", "Prueba", "Pausa", "Resumen de avisos", "Resumen FEN"):  # el reporte siguiente menciona los avisos inmediatos enviados
+    if tipo not in TIPOS_SIN_VALORAR:  # el reporte siguiente menciona los avisos inmediatos enviados
         try:
             with _db_lock, db() as con:
                 con.execute("CREATE TABLE IF NOT EXISTS avisos_enviados (fecha TEXT, tipo TEXT, nivel TEXT, titulo TEXT)")
@@ -4149,14 +4224,15 @@ def enviar_notificacion(titulo, mensaje, prioridad="high", etiquetas="rotating_l
             print(f"  Registro de aviso fallido ({e})", flush=True)
 
 
-def _registrar_notificacion(titulo, mensaje, tipo, nivel, enviados, errores, caso=None):
+def _registrar_notificacion(titulo, mensaje, tipo, nivel, enviados, errores, caso=None, ref=None):
     """Historial de todo lo enviado (avisos, reportes, pruebas), con el texto completo y si llegó: lo muestra la
     campana del panel. Se guarda 90 días."""
     try:
         with _db_lock, db() as con:
             _tabla_notificaciones(con)
-            con.execute("INSERT INTO notificaciones (fecha, tipo, nivel, titulo, texto, enviados, errores, caso) VALUES (?,?,?,?,?,?,?,?)",
-                        (iso(ahora()), tipo or "", nivel or "", titulo[:200], mensaje[:8000], enviados, "; ".join(errores)[:500], caso))
+            con.execute("INSERT INTO notificaciones (fecha, tipo, nivel, titulo, texto, enviados, errores, caso, ref) "
+                        "VALUES (?,?,?,?,?,?,?,?,?)", (iso(ahora()), tipo or "", nivel or "", titulo[:200], mensaje[:8000],
+                                                       enviados, "; ".join(errores)[:500], caso, ref))
             con.execute("DELETE FROM notificaciones WHERE fecha < ?", (iso(ahora() - timedelta(days=90)),))
     except sqlite3.Error as e:
         print(f"  Historial de notificaciones: {e}", flush=True)
@@ -4168,7 +4244,8 @@ def _tabla_notificaciones(con):
     con.execute("CREATE INDEX IF NOT EXISTS idx_notificaciones_fecha ON notificaciones (fecha)")
     columnas = {r[1] for r in con.execute("PRAGMA table_info(notificaciones)")}
     for col, tipo_col in (("util", "INTEGER"), ("valorado_por", "TEXT"), ("valorado", "TEXT"), ("motivo", "TEXT"),
-                          ("caso", "TEXT"), ("comentario", "TEXT"), ("comentado_por", "TEXT"), ("comentado", "TEXT")):
+                          ("caso", "TEXT"), ("comentario", "TEXT"), ("comentado_por", "TEXT"), ("comentado", "TEXT"),
+                          ("ref", "TEXT")):
         if col not in columnas:
             con.execute(f"ALTER TABLE notificaciones ADD COLUMN {col} {tipo_col}")
     if not con.execute("SELECT 1 FROM notificaciones LIMIT 1").fetchone():  # la primera vez trae lo ya registrado (sin texto)
@@ -4621,12 +4698,15 @@ def cerrar_casos_inactivos():
     with _db_lock, db() as con:
         _tabla_casos(con)
         _tabla_notificaciones(con)
+        # un rumor (una sola fuente, sin evidencia) que no avanzó en 14 días no sigue abierto 30
+        corte_rumor = iso(ahora() - timedelta(days=CONFIG.get("ciber", {}).get("casos_rumor_dias", 14)))
         viejos = [r[0] for r in con.execute(
             "SELECT c.id FROM casos c WHERE c.estado = 'abierto' AND c.clave LIKE 'ciber|%' AND "
-            "COALESCE((SELECT MAX(n.fecha) FROM notificaciones n WHERE n.caso = c.id), c.apertura) < ?", (corte,))]
+            "COALESCE((SELECT MAX(n.fecha) FROM notificaciones n WHERE n.caso = c.id), c.apertura) < "
+            "CASE WHEN COALESCE(c.estado_inc, '') = 'Rumor' THEN ? ELSE ? END", (corte_rumor, corte))]
         for id_ in viejos:
             con.execute("UPDATE casos SET estado = 'cerrado', cierre = ?, cierre_motivo = ?, actualizado = ? WHERE id = ?",
-                        (iso(ahora()), f"{INACTIVIDAD} ({dias} días sin novedades)", iso(ahora()), id_))
+                        (iso(ahora()), f"{INACTIVIDAD} (sin novedades en el plazo: {dias} días; rumores, 14)", iso(ahora()), id_))
     if viejos:
         print(f"Casos cerrados por inactividad: {', '.join(viejos)}", flush=True)
 
@@ -6378,8 +6458,10 @@ def trabajador_notificaciones():
     while True:
         try:
             vigilar_fuentes()
+            _latido()
         except Exception as e:
             print(f"  Vigía de fuentes: {type(e).__name__}: {e}", flush=True)
+            _latido(False)
         try:
             revisar_umbral_notificar()
         except Exception as e:
@@ -12235,6 +12317,14 @@ class Handler(BaseHTTPRequestHandler):
         u = urllib.parse.urlparse(self.path)
         qs = urllib.parse.parse_qs(u.query)
         ip = self._ip()
+        if u.path == "/api/aviso/valorar":  # botón Útil / No útil de la notificación del celular (firmado, sin sesión)
+            try:
+                valorar_aviso_firmado(qs.get("r", [""])[0], qs.get("u", [""])[0], qs.get("f", [""])[0])
+                return self._send({"ok": True})
+            except PermissionError:
+                return self._send({"error": "No autorizado"}, code=403)
+            except ValueError as e:
+                return self._send({"error": str(e)}, code=404)
         if u.path == "/api/sync/entidades":
             # suma o actualiza entidades sin tocar el resto de la configuración de este monitor (luego se reinicia)
             if not _sync_token_ok(self.headers.get("X-Sync-Token")):

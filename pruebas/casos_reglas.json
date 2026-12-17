@@ -1,375 +1,448 @@
 {
-  "_nota": "Casos reales que las reglas deben resolver siempre igual. Agrega aquí cada error que encuentres (texto y lo que debió salir) antes de corregir la regla; probar_reglas.py avisa si un cambio rompe alguno.",
-  "entidades": [
-    {
-      "texto": "Hackearon la SBS?",
-      "espera": [
-        "SBS"
-      ],
-      "origen": "X, 25/10/2026"
-    },
-    {
-      "texto": "Atacan a la SBS y a 13 Millones de personas en Perú",
-      "espera": [
-        "SBS"
-      ]
-    },
-    {
-      "texto": "Revolut alista su llegada al Perú: SBS revela cuándo comenzaría a operar el banco digital",
-      "espera": [
-        "SBS"
-      ]
-    },
-    {
-      "texto": "la SBS no dice nada de la filtración",
-      "espera": [
-        "SBS"
-      ]
-    },
-    {
-      "texto": "Mi AFP no responde, ya reclamé a la SBS",
-      "espera": [
-        "SBS"
-      ]
-    },
-    {
-      "texto": "Reporte de deudas SBS gratis",
-      "espera": [
-        "SBS"
-      ]
-    },
-    {
-      "texto": "👇🏻 importante esto @SBSPERU",
-      "espera": [
-        "SBS"
-      ]
-    },
-    {
-      "texto": "SBS realiza semana de prevención de lavado de activos del 26 al 30 de octubre",
-      "espera": [
-        "SBS"
-      ]
-    },
-    {
-      "texto": "El comandante de las SBS, Robert “Madyar” Brovdi, informó de estas cifras",
-      "espera": [],
-      "origen": "Bluesky: unidad militar ucraniana"
-    },
-    {
-      "texto": "❗️El SBS atacó la planta Kamensky de combustible sólido para cohetes, MiG-29",
-      "espera": []
-    },
-    {
-      "texto": "Elecciones «feroces» en Moscú. El SBS (presumiblemente un servicio de seguridad) supervisa",
-      "espera": []
-    },
-    {
-      "texto": "Kim Ji Woong de ZEROBASEONE no asistirá al SBS Gayo Daejeon Summer",
-      "espera": [],
-      "origen": "TV coreana"
-    },
-    {
-      "texto": "Doctor X: Kim Ji Won le da a SBS el mejor estreno del año",
-      "espera": []
-    },
-    {
-      "texto": "la SBS transmitirá el nuevo drama coreano",
-      "espera": []
-    },
-    {
-      "texto": "Qué va, es igual que la familia de Zoro o el pasado de Kidd contados en un sbs",
-      "espera": [],
-      "origen": "One Piece"
-    },
-    {
-      "texto": "Que buena dinámica con @BancoPichincha  Sigue consumiendo 5 dólares con tu tarjeta",
-      "espera": [],
-      "origen": "cuenta de Ecuador"
-    },
-    {
-      "texto": "Miryam Núñez ciclista Vuelta Femenina a Ecuador. Un proyecto de @BancoPichincha",
-      "espera": []
-    },
-    {
-      "texto": "Si la cuenta está al 2'02% TAE (Pibank) te llevas 43'72€ netos",
-      "espera": [],
-      "origen": "Pibank España"
-    },
-    {
-      "texto": "meta esa platica en un cdt en pibank",
-      "espera": [],
-      "origen": "Pibank Colombia"
-    },
-    {
-      "texto": "Se informa... Descubre todas nuestras ventajas en pibank.es",
-      "espera": []
-    },
-    {
-      "texto": "Pibank Perú, la apuesta cross-sell interna del Banco Pichincha",
-      "espera": [
-        "Banco Pichincha"
-      ]
-    },
-    {
-      "texto": "Pibank aterriza en Perú con un modelo sin oficinas. La marca operaba en España, Colombia y Estados Unidos",
-      "espera": [
-        "Banco Pichincha"
-      ]
-    },
-    {
-      "texto": "PiBank paga 5% TREA ¿conviene?",
-      "espera": [
-        "Banco Pichincha"
-      ]
-    },
-    {
-      "texto": "No me deja entrar a @BancoPichinchaPeru desde ayer",
-      "espera": [
-        "Banco Pichincha"
-      ]
-    },
-    {
-      "texto": "Banco Pichincha me cobró dos veces en soles",
-      "espera": [
-        "Banco Pichincha"
-      ]
-    },
-    {
-      "texto": "no funciona el BBVA, no puedo yapear",
-      "espera": [
-        "BBVA Perú",
-        "Yape"
-      ]
-    },
-    {
-      "texto": "el BBVA me bloqueó la cuenta sueldo otra vez",
-      "espera": [
-        "BBVA Perú"
-      ]
-    },
-    {
-      "texto": "BBVA México no deja hacer SPEI desde la app",
-      "espera": []
-    },
-    {
-      "texto": "Scotiabank Chile me cobró la cuenta RUT",
-      "espera": []
-    },
-    {
-      "texto": "mi top sería Pibank (el nuevo de Pichincha). Esos bancos como BBVA, Interbank, BCP usenlos",
-      "espera": [
-        "BBVA Perú",
-        "Interbank",
-        "BCP",
-        "Banco Pichincha"
-      ]
-    },
-    {
-      "texto": "La SBS estaba a cargo de Socorro Heysen prima del narcotraficante Rolando Velasco Heysen. Todo era dejar lavar, dejar pasar.",
-      "espera": [
-        "SBS"
-      ],
-      "origen": "@ginoequidad 24/10"
-    },
-    {
-      "texto": "Porque el Presidente del BCRP era ex Presidente de UENO? Porque tuvo que renunciar el Presidente?",
-      "espera": [],
-      "origen": "X, 05/11/2026: Paraguay"
-    },
-    {
-      "texto": "El problema es que el banco central de Paraguay colapsó, imagínate si sucedía en Perú",
-      "espera": [],
-      "origen": "X, 05/11/2026"
-    },
-    {
-      "texto": "Banco Central de Paraguay interviene Ueno Bank",
-      "es_peru": true,
-      "espera": []
-    },
-    {
-      "texto": "El Banco Central Europeo sube tasas",
-      "es_peru": true,
-      "espera": []
-    },
-    {
-      "texto": "El Banco Central de Reserva de El Salvador publicó su informe",
-      "espera": []
-    },
-    {
-      "texto": "El Banco Central de Reserva del Perú evalúa exigir más requisitos de ciberseguridad",
-      "espera": [
-        "BCRP"
-      ]
-    },
-    {
-      "texto": "El BCRP mantiene su tasa de referencia",
-      "espera": [
-        "BCRP"
-      ]
-    },
-    {
-      "texto": "Velarde: el BCRP descarta contagio de la crisis de Ueno en Paraguay",
-      "espera": [
-        "BCRP"
-      ]
-    },
-    {
-      "texto": "Tipo de cambio hoy en Perú: el dólar cerró a S/ 3,45 según el Banco Central",
-      "espera": [
-        "BCRP"
-      ]
-    },
-    {
-      "texto": "Copiar el exitoso modelo peruano de banco central independiente",
-      "espera": [
-        "BCRP"
-      ]
-    },
-    {
-      "texto": "Tipo de cambio pesos chilenos y soles en Perú según el Banco Central de Chile",
-      "espera": []
-    },
-    {
-      "texto": "Buenos días, en mi cuenta BCP me falta plata",
-      "es_peru": true,
-      "espera": [
-        "BCP"
-      ],
-      "origen": "X: «ueno» coincidía con «buenos»"
-    },
-    {
-      "texto": "Avanza hacia tus sueños con tu App BBVA",
-      "es_peru": true,
-      "espera": [
-        "BBVA Perú"
-      ],
-      "origen": "«ueno» coincidía con «sueños»"
-    },
-    {
-      "texto": "Ueno Bank y el BCP: congelan los ahorros",
-      "es_peru": true,
-      "espera": []
-    },
-    {
-      "texto": "La banca paraguaya y el BCP",
-      "es_peru": true,
-      "espera": []
-    }
-  ],
-  "cita": [
-    {
-      "texto": "Esto es gravísimo, ¿y nadie dice nada?",
-      "contexto": "ALERTA: el grupo STAR liberó la base de datos de la #SBS",
-      "espera": [
-        "SBS"
-      ]
-    },
-    {
-      "texto": "El chiste se cuenta solo. Quién plantea los estándares para quién plantea los estándares.",
-      "contexto": "SBS plantea estándares obligatorios de API y ciberseguridad para las finanzas abiertas. La Superintendencia de Banca, Seguros y AFP (SBS) autorizó… https://masfinanzas.com.pe/finanzas/sbs-plantea-estandares-obligatorios-de-api-y-ciberseguridad-para-las-finanzas-abiertas/",
-      "espera": [
-        "SBS"
-      ],
-      "origen": "@peruhacking 24/10: la SBS solo está en la tarjeta del enlace"
-    }
-  ],
-  "ciber": [
-    {
-      "texto": "⚠️ 🇪🇨 🏦 PREVENTIVE ALERT – ALLEGED DATA EXPOSURE AFFECTING ECUADORIAN FINANCIAL ENTITIES (BANCO PICHINCHA, PRODUBANCO, BANCO INTERNACIONAL, ADV)\nThe system intercepted...",
-      "cuenta_peruana": false,
-      "espera": null,
-      "origen": "@VECERTRadar: víctima en Ecuador"
-    },
-    {
-      "texto": "Así se ven las transacciones del bajo mundo, las mismas pertenecen a la venta de base de datos de tarjetas obtenidas en forma irregular",
-      "cuenta_peruana": true,
-      "espera": null,
-      "origen": "@peruhacking sin entidad ni país"
-    },
-    {
-      "texto": "🚨 Threat Alert | Data Leak | SBS – Perú 🇵🇪 El actor de amenaza \"TEAMSTARS\" pone a la venta en un foro una supuesta base de datos",
-      "cuenta_peruana": true,
-      "espera": [
-        "SBS"
-      ]
-    },
-    {
-      "texto": "🇵🇪 🚨 PERU: THREAT ACTOR OFFERS ALLEGED FINANCIAL DATABASE FROM BANKING REGULATOR SBS",
-      "cuenta_peruana": false,
-      "espera": [
-        "SBS"
-      ]
-    },
-    {
-      "texto": "El Banco Central de Reserva del Peru, llama a concurso publico de personal en Operador de Monitoreo",
-      "cuenta_peruana": true,
-      "espera": null,
-      "origen": "convocatoria laboral"
-    },
-    {
-      "texto": "🚨 Threat Alert | Data Leak | Izipay – Perú 🇵🇪 El actor de amenaza \"ShadowCrown\" publicó una base de datos que atribuye a Izipay Perú",
-      "espera": [
-        "Interbank"
-      ],
-      "origen": "@alph4_SEC, 05/11/2026"
-    },
-    {
-      "texto": "🇧🇷 iFood, la mayor app de reparto de Brasil, confirmó un acceso no autorizado: teléfonos de clientes y datos bancarios. #ciberseguridad #brecha rpp.pe/mundo/latinoamerica/b…",
-      "espera": null,
-      "origen": "@l0rdmalware, 19/11/2026: Brasil, no Perú"
-    }
-  ],
-  "prensa": [
-    {
-      "texto": "Caída de Reniec complica trámites bancarios: estas operaciones suspendió el Banco de la Nación - Expreso",
-      "espera": true,
-      "origen": "Noticias, 02/11/2026"
-    },
-    {
-      "texto": "BCP reporta caída en su app: usuarios no pueden hacer transferencias",
-      "espera": true
-    },
-    {
-      "texto": "Interbank: fallas en la banca móvil afectan pagos con tarjeta",
-      "espera": true
-    },
-    {
-      "texto": "Acciones del BCP registran fuerte caída en la BVL",
-      "espera": false
-    },
-    {
-      "texto": "Caída del dólar: tipo de cambio cierra en S/ 3,60 según BCP",
-      "espera": false
-    },
-    {
-      "texto": "Utilidades de Scotiabank Perú caen 12% en el tercer trimestre",
-      "espera": false
-    },
-    {
-      "texto": "Caída de la morosidad en créditos de consumo, según SBS",
-      "espera": false
-    }
-  ],
-  "nivel_ciber": [
-    {
-      "cuenta": "@peruhacking",
-      "texto": "CIRCULAR DE ALERTA TEMPRANA DE CIBERSEGURIDAD N° 027-2026-SOC Nivel de Severidad: CRÍTICO Dirigido a: Equipos de Seguridad, Operaciones de Cajeros @bbva_peru",
-      "entidades": [
-        "BBVA Perú"
-      ],
-      "sector": "Sistema financiero",
-      "espera": "Medio",
-      "origen": "X, 02/11/2026: circular sin detalle"
-    },
-    {
-      "cuenta": "@peruhacking",
-      "texto": "Filtración de base de datos de clientes de BBVA Perú publicada en foro",
-      "entidades": [
-        "BBVA Perú"
-      ],
-      "sector": "Sistema financiero",
-      "espera": "Grave",
-      "origen": "matriz 07/11: filtración de clientes, una fuente → Grave"
-    }
-  ]
+ "_nota": "Casos reales que las reglas deben resolver siempre igual. Agrega aquí cada error que encuentres (texto y lo que debió salir) antes de corregir la regla; probar_reglas.py avisa si un cambio rompe alguno.",
+ "entidades": [
+  {
+   "texto": "Hackearon la SBS?",
+   "espera": [
+    "SBS"
+   ],
+   "origen": "X, 25/10/2026"
+  },
+  {
+   "texto": "Atacan a la SBS y a 13 Millones de personas en Perú",
+   "espera": [
+    "SBS"
+   ]
+  },
+  {
+   "texto": "Revolut alista su llegada al Perú: SBS revela cuándo comenzaría a operar el banco digital",
+   "espera": [
+    "SBS"
+   ]
+  },
+  {
+   "texto": "la SBS no dice nada de la filtración",
+   "espera": [
+    "SBS"
+   ]
+  },
+  {
+   "texto": "Mi AFP no responde, ya reclamé a la SBS",
+   "espera": [
+    "SBS"
+   ]
+  },
+  {
+   "texto": "Reporte de deudas SBS gratis",
+   "espera": [
+    "SBS"
+   ]
+  },
+  {
+   "texto": "👇🏻 importante esto @SBSPERU",
+   "espera": [
+    "SBS"
+   ]
+  },
+  {
+   "texto": "SBS realiza semana de prevención de lavado de activos del 26 al 30 de octubre",
+   "espera": [
+    "SBS"
+   ]
+  },
+  {
+   "texto": "El comandante de las SBS, Robert “Madyar” Brovdi, informó de estas cifras",
+   "espera": [],
+   "origen": "Bluesky: unidad militar ucraniana"
+  },
+  {
+   "texto": "❗️El SBS atacó la planta Kamensky de combustible sólido para cohetes, MiG-29",
+   "espera": []
+  },
+  {
+   "texto": "Elecciones «feroces» en Moscú. El SBS (presumiblemente un servicio de seguridad) supervisa",
+   "espera": []
+  },
+  {
+   "texto": "Kim Ji Woong de ZEROBASEONE no asistirá al SBS Gayo Daejeon Summer",
+   "espera": [],
+   "origen": "TV coreana"
+  },
+  {
+   "texto": "Doctor X: Kim Ji Won le da a SBS el mejor estreno del año",
+   "espera": []
+  },
+  {
+   "texto": "la SBS transmitirá el nuevo drama coreano",
+   "espera": []
+  },
+  {
+   "texto": "Qué va, es igual que la familia de Zoro o el pasado de Kidd contados en un sbs",
+   "espera": [],
+   "origen": "One Piece"
+  },
+  {
+   "texto": "Que buena dinámica con @BancoPichincha  Sigue consumiendo 5 dólares con tu tarjeta",
+   "espera": [],
+   "origen": "cuenta de Ecuador"
+  },
+  {
+   "texto": "Miryam Núñez ciclista Vuelta Femenina a Ecuador. Un proyecto de @BancoPichincha",
+   "espera": []
+  },
+  {
+   "texto": "Si la cuenta está al 2'02% TAE (Pibank) te llevas 43'72€ netos",
+   "espera": [],
+   "origen": "Pibank España"
+  },
+  {
+   "texto": "meta esa platica en un cdt en pibank",
+   "espera": [],
+   "origen": "Pibank Colombia"
+  },
+  {
+   "texto": "Se informa... Descubre todas nuestras ventajas en pibank.es",
+   "espera": []
+  },
+  {
+   "texto": "Pibank Perú, la apuesta cross-sell interna del Banco Pichincha",
+   "espera": [
+    "Banco Pichincha"
+   ]
+  },
+  {
+   "texto": "Pibank aterriza en Perú con un modelo sin oficinas. La marca operaba en España, Colombia y Estados Unidos",
+   "espera": [
+    "Banco Pichincha"
+   ]
+  },
+  {
+   "texto": "PiBank paga 5% TREA ¿conviene?",
+   "espera": [
+    "Banco Pichincha"
+   ]
+  },
+  {
+   "texto": "No me deja entrar a @BancoPichinchaPeru desde ayer",
+   "espera": [
+    "Banco Pichincha"
+   ]
+  },
+  {
+   "texto": "Banco Pichincha me cobró dos veces en soles",
+   "espera": [
+    "Banco Pichincha"
+   ]
+  },
+  {
+   "texto": "no funciona el BBVA, no puedo yapear",
+   "espera": [
+    "BBVA Perú",
+    "Yape"
+   ]
+  },
+  {
+   "texto": "el BBVA me bloqueó la cuenta sueldo otra vez",
+   "espera": [
+    "BBVA Perú"
+   ]
+  },
+  {
+   "texto": "BBVA México no deja hacer SPEI desde la app",
+   "espera": []
+  },
+  {
+   "texto": "Scotiabank Chile me cobró la cuenta RUT",
+   "espera": []
+  },
+  {
+   "texto": "mi top sería Pibank (el nuevo de Pichincha). Esos bancos como BBVA, Interbank, BCP usenlos",
+   "espera": [
+    "BBVA Perú",
+    "Interbank",
+    "BCP",
+    "Banco Pichincha"
+   ]
+  },
+  {
+   "texto": "La SBS estaba a cargo de Socorro Heysen prima del narcotraficante Rolando Velasco Heysen. Todo era dejar lavar, dejar pasar.",
+   "espera": [
+    "SBS"
+   ],
+   "origen": "@ginoequidad 24/10"
+  },
+  {
+   "texto": "Porque el Presidente del BCRP era ex Presidente de UENO? Porque tuvo que renunciar el Presidente?",
+   "espera": [],
+   "origen": "X, 05/11/2026: Paraguay"
+  },
+  {
+   "texto": "El problema es que el banco central de Paraguay colapsó, imagínate si sucedía en Perú",
+   "espera": [],
+   "origen": "X, 05/11/2026"
+  },
+  {
+   "texto": "Banco Central de Paraguay interviene Ueno Bank",
+   "es_peru": true,
+   "espera": []
+  },
+  {
+   "texto": "El Banco Central Europeo sube tasas",
+   "es_peru": true,
+   "espera": []
+  },
+  {
+   "texto": "El Banco Central de Reserva de El Salvador publicó su informe",
+   "espera": []
+  },
+  {
+   "texto": "El Banco Central de Reserva del Perú evalúa exigir más requisitos de ciberseguridad",
+   "espera": [
+    "BCRP"
+   ]
+  },
+  {
+   "texto": "El BCRP mantiene su tasa de referencia",
+   "espera": [
+    "BCRP"
+   ]
+  },
+  {
+   "texto": "Velarde: el BCRP descarta contagio de la crisis de Ueno en Paraguay",
+   "espera": [
+    "BCRP"
+   ]
+  },
+  {
+   "texto": "Tipo de cambio hoy en Perú: el dólar cerró a S/ 3,45 según el Banco Central",
+   "espera": [
+    "BCRP"
+   ]
+  },
+  {
+   "texto": "Copiar el exitoso modelo peruano de banco central independiente",
+   "espera": [
+    "BCRP"
+   ]
+  },
+  {
+   "texto": "Tipo de cambio pesos chilenos y soles en Perú según el Banco Central de Chile",
+   "espera": []
+  },
+  {
+   "texto": "Buenos días, en mi cuenta BCP me falta plata",
+   "es_peru": true,
+   "espera": [
+    "BCP"
+   ],
+   "origen": "X: «ueno» coincidía con «buenos»"
+  },
+  {
+   "texto": "Avanza hacia tus sueños con tu App BBVA",
+   "es_peru": true,
+   "espera": [
+    "BBVA Perú"
+   ],
+   "origen": "«ueno» coincidía con «sueños»"
+  },
+  {
+   "texto": "Ueno Bank y el BCP: congelan los ahorros",
+   "es_peru": true,
+   "espera": []
+  },
+  {
+   "texto": "La banca paraguaya y el BCP",
+   "es_peru": true,
+   "espera": []
+  }
+ ],
+ "cita": [
+  {
+   "texto": "Esto es gravísimo, ¿y nadie dice nada?",
+   "contexto": "ALERTA: el grupo STAR liberó la base de datos de la #SBS",
+   "espera": [
+    "SBS"
+   ]
+  },
+  {
+   "texto": "El chiste se cuenta solo. Quién plantea los estándares para quién plantea los estándares.",
+   "contexto": "SBS plantea estándares obligatorios de API y ciberseguridad para las finanzas abiertas. La Superintendencia de Banca, Seguros y AFP (SBS) autorizó… https://masfinanzas.com.pe/finanzas/sbs-plantea-estandares-obligatorios-de-api-y-ciberseguridad-para-las-finanzas-abiertas/",
+   "espera": [
+    "SBS"
+   ],
+   "origen": "@peruhacking 24/10: la SBS solo está en la tarjeta del enlace"
+  }
+ ],
+ "ciber": [
+  {
+   "texto": "⚠️ 🇪🇨 🏦 PREVENTIVE ALERT – ALLEGED DATA EXPOSURE AFFECTING ECUADORIAN FINANCIAL ENTITIES (BANCO PICHINCHA, PRODUBANCO, BANCO INTERNACIONAL, ADV)\nThe system intercepted...",
+   "cuenta_peruana": false,
+   "espera": null,
+   "origen": "@VECERTRadar: víctima en Ecuador"
+  },
+  {
+   "texto": "Así se ven las transacciones del bajo mundo, las mismas pertenecen a la venta de base de datos de tarjetas obtenidas en forma irregular",
+   "cuenta_peruana": true,
+   "espera": null,
+   "origen": "@peruhacking sin entidad ni país"
+  },
+  {
+   "texto": "🚨 Threat Alert | Data Leak | SBS – Perú 🇵🇪 El actor de amenaza \"TEAMSTARS\" pone a la venta en un foro una supuesta base de datos",
+   "cuenta_peruana": true,
+   "espera": [
+    "SBS"
+   ]
+  },
+  {
+   "texto": "🇵🇪 🚨 PERU: THREAT ACTOR OFFERS ALLEGED FINANCIAL DATABASE FROM BANKING REGULATOR SBS",
+   "cuenta_peruana": false,
+   "espera": [
+    "SBS"
+   ]
+  },
+  {
+   "texto": "El Banco Central de Reserva del Peru, llama a concurso publico de personal en Operador de Monitoreo",
+   "cuenta_peruana": true,
+   "espera": null,
+   "origen": "convocatoria laboral"
+  },
+  {
+   "texto": "🚨 Threat Alert | Data Leak | Izipay – Perú 🇵🇪 El actor de amenaza \"ShadowCrown\" publicó una base de datos que atribuye a Izipay Perú",
+   "espera": [
+    "Interbank"
+   ],
+   "origen": "@alph4_SEC, 05/11/2026"
+  },
+  {
+   "texto": "🇧🇷 iFood, la mayor app de reparto de Brasil, confirmó un acceso no autorizado: teléfonos de clientes y datos bancarios. #ciberseguridad #brecha rpp.pe/mundo/latinoamerica/b…",
+   "espera": null,
+   "origen": "@l0rdmalware, 19/11/2026: Brasil, no Perú"
+  },
+  {
+   "texto": "⚠️ 🇦🇷 🇧🇴 🇧🇷 🇨🇦 🇩🇴 🇸🇻 🇭🇳 🇲🇽 🇵🇪 🇺🇸 🌐 🛡️ 🔓 ALERT PREVENTION – CONSOLIDATED MULTI-COUNTRY EXPOSURE REPORT REGARDING CLAIMS OF INTRUSIONS, UNAUTHORIZED ACCESS, AND DATA LEAKS. Sectors: banking, insurance, aviation.",
+   "espera": null,
+   "_nota": "dic. 2026: informe multipaís de VECERT salió como «Seguros»"
+  }
+ ],
+ "prensa": [
+  {
+   "texto": "Caída de Reniec complica trámites bancarios: estas operaciones suspendió el Banco de la Nación - Expreso",
+   "espera": true,
+   "origen": "Noticias, 02/11/2026"
+  },
+  {
+   "texto": "BCP reporta caída en su app: usuarios no pueden hacer transferencias",
+   "espera": true
+  },
+  {
+   "texto": "Interbank: fallas en la banca móvil afectan pagos con tarjeta",
+   "espera": true
+  },
+  {
+   "texto": "Acciones del BCP registran fuerte caída en la BVL",
+   "espera": false
+  },
+  {
+   "texto": "Caída del dólar: tipo de cambio cierra en S/ 3,60 según BCP",
+   "espera": false
+  },
+  {
+   "texto": "Utilidades de Scotiabank Perú caen 12% en el tercer trimestre",
+   "espera": false
+  },
+  {
+   "texto": "Caída de la morosidad en créditos de consumo, según SBS",
+   "espera": false
+  },
+  {
+   "texto": "Banco de la Nación suspende Págalo.pe por ataque informático",
+   "espera": true,
+   "_nota": "portal nombrado por su dominio"
+  }
+ ],
+ "nivel_ciber": [
+  {
+   "cuenta": "@peruhacking",
+   "texto": "CIRCULAR DE ALERTA TEMPRANA DE CIBERSEGURIDAD N° 027-2026-SOC Nivel de Severidad: CRÍTICO Dirigido a: Equipos de Seguridad, Operaciones de Cajeros @bbva_peru",
+   "entidades": [
+    "BBVA Perú"
+   ],
+   "sector": "Sistema financiero",
+   "espera": "Medio",
+   "origen": "X, 02/11/2026: circular sin detalle"
+  },
+  {
+   "cuenta": "@peruhacking",
+   "texto": "Filtración de base de datos de clientes de BBVA Perú publicada en foro",
+   "entidades": [
+    "BBVA Perú"
+   ],
+   "sector": "Sistema financiero",
+   "espera": "Grave",
+   "origen": "matriz 07/11: filtración de clientes, una fuente → Grave"
+  }
+ ],
+ "respuesta": [
+  {
+   "texto": "Re @cliente Hola, nuestra app está funcionando con normalidad",
+   "espera": true
+  },
+  {
+   "texto": "@cliente te escribimos por DM",
+   "espera": true
+  },
+  {
+   "texto": "Estamos presentando intermitencia en nuestra app",
+   "espera": false
+  }
+ ],
+ "prensa_sigue": [
+  {
+   "texto": "Págalo.pe sigue suspendido: Banco de la Nación no da fecha de reactivación",
+   "espera": true
+  },
+  {
+   "texto": "Banco de la Nación: Págalo.pe continúa sin servicio por segundo día",
+   "espera": true
+  },
+  {
+   "texto": "Págalo.pe ya funciona con normalidad, informa el Banco de la Nación",
+   "espera": false
+  },
+  {
+   "texto": "Banco de la Nación suspende Págalo.pe por ataque informático",
+   "espera": false
+  }
+ ],
+ "habla_ciber": [
+  {
+   "texto": "These Latin American countries grant permanent residence from day one: Retirement path (pension or passive income)",
+   "espera": false,
+   "_nota": "hilo de @stalliondelsur salió como AFP"
+  },
+  {
+   "texto": "Threat actor claims unauthorized access to Peruvian bank database",
+   "espera": true
+  },
+  {
+   "texto": "Banco do Brasil sofre vazamento de dados de 2 milhões de clientes",
+   "espera": true
+  }
+ ],
+ "filtro_ciber": [
+  {
+   "texto": "🚨¡Escudo contra hackers y fraudes! MEF, SBS, SMV y BCRP se unen para blindar el sistema financiero",
+   "espera": false,
+   "_nota": "nota de prevención"
+  },
+  {
+   "texto": "Re @paolobenza \"Les aseguramos que el hackeo no es tan grave, el de Interbank fue peor\"",
+   "espera": false,
+   "_nota": "respuesta sin evidencia"
+  },
+  {
+   "texto": "Re @cuentadelgato ERA UNA OBVIEDAD, tenían que hackear el cumple de wanda, PLIN CAJA PARA LA MONCHA",
+   "espera": false
+  }
+ ]
 }

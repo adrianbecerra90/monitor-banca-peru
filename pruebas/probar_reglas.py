@@ -42,6 +42,22 @@ for c in casos.get("prensa", []):  # una nota de prensa avisa solo si describe u
 for c in casos.get("nivel_ciber", []):  # circulares genéricas de cuentas comunitarias: Medio
     if srv._nivel_ciber(c) != c["espera"]:
         fallos.append(f"nivel ciber · «{c['texto'][:70]}» → {srv._nivel_ciber(c)}, se esperaba {c['espera']}")
+for c in casos.get("respuesta", []):  # una respuesta a un cliente («Re @…», «@…») no es un comunicado general
+    if srv._es_respuesta(c["texto"]) != c["espera"]:
+        fallos.append(f"respuesta · «{c['texto'][:70]}» → {not c['espera']}, se esperaba {c['espera']}")
+for c in casos.get("prensa_sigue", []):  # la prensa dice que la falla de un caso recién cerrado continúa
+    t = srv.normalizar(c["texto"])
+    r = bool(srv.PRENSA_SIGUE.search(t)) and not srv.AVISO_RESTABLECIDO.search(t)
+    if r != c["espera"]:
+        fallos.append(f"prensa sigue · «{c['texto'][:70]}» → {r}, se esperaba {c['espera']}")
+for c in casos.get("habla_ciber", []):  # una cuenta referente debe hablar de un incidente
+    if srv._habla_de_ciberincidente(c["texto"]) != c["espera"]:
+        fallos.append(f"habla ciber · «{c['texto'][:70]}» → {not c['espera']}, se esperaba {c['espera']}")
+srv._ia_ciberincidente = lambda *a, **k: (None, "")  # el filtro sin IA (reglas): reproducible
+for i, c in enumerate(casos.get("filtro_ciber", [])):  # lo que entra desde la búsqueda general como ciberincidente
+    r = srv.filtrar_ciberincidente(f"prueba-filtro-{i}", c["texto"])[0]
+    if r != c["espera"]:
+        fallos.append(f"filtro ciber · «{c['texto'][:70]}» → {r}, se esperaba {c['espera']}")
 # Regla de interrupción y de patrones del reporte (casos sintéticos: cuándo es una caída y cuándo son casos aislados)
 from datetime import datetime, timedelta, timezone
 H = datetime(2026, 11, 3, 20, 30, tzinfo=timezone.utc)
@@ -82,7 +98,8 @@ for x, ref, espera in [(2, 1, "="), (4, 1, "↑"), (96, 80, "="), (96, 60, "↑"
     if srv._flecha(x, ref) != espera:
         fallos.append(f"flecha · {x} frente a {ref} → {srv._flecha(x, ref)}, se esperaba {espera}")
 total = len(casos["entidades"]) + len(casos["cita"]) + len(casos["ciber"]) + len(casos.get("prensa", [])) + \
-    len(casos.get("nivel_ciber", [])) + len(interrupciones) + 1 + 5
+    len(casos.get("nivel_ciber", [])) + len(interrupciones) + 1 + 5 + \
+    sum(len(casos.get(k, [])) for k in ("respuesta", "prensa_sigue", "habla_ciber", "filtro_ciber"))
 print(f"Casos fijos: {total - len(fallos)}/{total} correctos")
 for f in fallos:
     print("  ✗", f)
