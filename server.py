@@ -3910,6 +3910,8 @@ def _va_a_correo(tipo, nivel, titulo, mensaje=""):
             # interrupciones por impacto, con cualquier certeza: esperar la confirmación de la entidad es enterarse tarde
             or (tipo == "Interrupción" and re.search(r"Impacto (alto|medio-alto)\b", mensaje or "", re.I))
             or (tipo == "Ciberseguridad" and any(e in t for e in ("Reportado", "Corroborado", "Confirmado")))
+            # picos de quejas Grave o Crítico (17/12/2026, pedido del analista); los Medio siguen solo al celular
+            or (tipo == "Pico de quejas" and nivel in ("Grave", "Crítico"))
             or (tipo == "Fuente caída" and t.startswith("Fuente caída")))
 
 
