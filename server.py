@@ -3990,7 +3990,7 @@ def utilidad_referentes(dias=30):
 NIVELES = {"Crítico": ("🔴", "urgent", "Attention"), "Grave": ("🟠", "high", "Warning"),
            "Medio": ("🟡", "default", "Warning"), "Leve": ("🟢", "low", "Good"), "Informativo": ("🔵", "low", "Accent")}
 TIPOS_AVISO = {"FEN": "fen", "Resumen FEN": "resumen-fen", "Queja grave": "queja-grave", "Queja crítica": "queja-critica", "Pico de quejas": "pico-de-quejas", "Pico de menciones críticas": "pico-de-menciones-criticas",
-               "Pico por hora": "pico-por-hora", "Pico de críticas": "pico-de-criticas", "Cierre de evento": "cierre-de-evento", "Mantenimiento": "mantenimiento", "Interrupción": "interrupcion", "Resumen de avisos": "resumen-de-avisos",
+               "Pico por hora": "pico-por-hora", "Pico de críticas": "pico-de-criticas", "Cierre de evento": "cierre-de-evento", "Mantenimiento": "mantenimiento", "Señal temprana": "senal-temprana", "Interrupción": "interrupcion", "Resumen de avisos": "resumen-de-avisos",
                "Ciberseguridad": "ciberseguridad", "Inteligencia": "inteligencia", "Tercero crítico": "tercero-critico", "Fuente caída": "fuente-caida", "Pausa": "pausa", "Reporte": "reporte", "Prueba": "prueba"}
 
 
@@ -4300,6 +4300,8 @@ AJUSTES_POR_TIPO = {
     "Queja crítica": (("notificaciones", "graves_para_critico"), 6, 1, "subir los usuarios necesarios para un aviso Crítico"),
     "Cierre de evento": (("notificaciones", "cierre_solo_relevantes"), False, True,
                          "avisar el cierre solo de eventos Grave o Crítico"),
+    "Señal temprana": (("notificaciones", "senal_temprana"), True, False,
+                       "dejar de avisar las señales tempranas de caída (quedan los avisos de interrupción)"),
     "Mantenimiento": (("notificaciones", "avisar_mantenimiento"), True, False,
                       "dejar de avisar los mantenimientos programados (quedan en el panel y el reporte)"),
     "Ciberseguridad": (("ciber", "infostealer_min_empleados"), 3, 2,
@@ -5439,6 +5441,32 @@ def _senales_caida(b, desde_cierre=None):
     return quejas, oficial, prensa
 
 
+_TEMPRANA = {}  # entidad → última señal temprana (time.time)
+
+
+def _senal_temprana(b, quejas, umbral, cerrado, t):
+    """Aviso prospectivo (dic. 2026, pedido del analista): antes de llegar al umbral de interrupción, quejas de falla que se
+    aceleran (≥3 en 15 min, de ≥3 personas, al menos el doble que en los 15 min previos). Retrospectiva de 21 días: 15 señales,
+    anticipó 4 de 18 casos por 5 a 21 min. Una por entidad cada 2 h; no si hay o hubo un caso en la última hora."""
+    cfg = CONFIG.get("notificaciones", {})
+    if not cfg.get("senal_temprana", True) or t - _TEMPRANA.get(b, 0) < 7200:
+        return
+    if cerrado.get("cerrado") and t - cerrado["cerrado"] < 3600:
+        return
+    ahora_ = ahora()
+    q15 = [r for r in quejas if r["fecha"] >= iso(ahora_ - timedelta(minutes=15))]
+    p15 = [r for r in quejas if iso(ahora_ - timedelta(minutes=30)) <= r["fecha"] < iso(ahora_ - timedelta(minutes=15))]
+    personas = {(r["autor"] or "").lower() for r in q15}
+    if len(q15) < 3 or len(personas) < 3 or len(q15) < 2 * max(1, len(p15)):
+        return
+    _TEMPRANA[b] = t
+    ejemplos = " · ".join("«" + re.sub(r"\s+", " ", r["texto"] or "")[:110] + "»" for r in q15[-2:])
+    _avisar_evento(f"Señal temprana · {b}: quejas de falla en aumento",
+                   f"{len(q15)} quejas de falla de {len(personas)} personas en los últimos 15 min (antes: {len(p15)}). Aún no llega "
+                   f"al umbral de interrupción ({umbral} en 30 min); si sigue creciendo se avisará como «Detectado».\n{ejemplos}",
+                   "Señal temprana", "Medio", prioridad="high", etiquetas="eyes")
+
+
 def evaluar_caida_en_vivo(b):
     """Evalúa la interrupción de una entidad con la matriz y notifica cada cambio de estado del caso."""
     if _sin_interrupcion(b):
@@ -5459,6 +5487,7 @@ def evaluar_caida_en_vivo(b):
     umbral = calibrar_umbrales_caida().get(b, 4)
     amplio = (len(q30) >= umbral and len(usuarios30) >= 3) or (len(redes) >= 2 and len(usuarios30) >= 3)
     if not ev and not (amplio or oficial or prensa):
+        _senal_temprana(b, quejas, umbral, cerrado, t)
         return
     if not ev and cerrado.get("restablecido") and t - cerrado["restablecido"] < cfg.get("pico_ventana_min", 30) * 60:
         return  # la entidad acaba de confirmar el restablecimiento: las quejas de antes no reabren
