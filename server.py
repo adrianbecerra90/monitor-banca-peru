@@ -12637,6 +12637,149 @@ class Handler(BaseHTTPRequestHandler):
         self._send({"error": "no encontrado"}, code=404)
 
 
+# ==========================================================================
+# INTELIGENCIA DE CIBERSEGURIDAD (prospectiva y prevención) — diseño: docs/DISENO-INTELIGENCIA-CIBER.md
+# Vigila lo que todavía no llegó al Perú o está llegando: herramientas ofensivas, vulnerabilidades explotadas, campañas
+# contra el sector financiero, incidentes en bancos vecinos y de referencia, avisos de autoridades y supervisores pares.
+# ==========================================================================
+
+_GN_BASE = "https://news.google.com/rss/search?"
+
+
+def _gn(consulta, hl="es-419", gl="PE", ceid="PE:es-419"):
+    return _GN_BASE + urllib.parse.urlencode({"q": consulta, "hl": hl, "gl": gl, "ceid": ceid}, quote_via=urllib.parse.quote)
+
+
+# (id, nombre, formato, url, nivel, región, idioma, cada_min, opciones). Nivel de confianza: 1 autoridad oficial, 2 casa de
+# investigación, 3 prensa especializada, 4 agregadores y rastreadores. Región: pe|vecino|referencia|global.
+# Opciones: filtro "ciber" (solo ítems que hablan de ciberseguridad) o "inventario" (solo si nombran un producto del
+# inventario o una explotación); supervisor (supervisor par); pais (ransomware.live); consulta (Google News);
+# clave_env (variable de entorno necesaria: sin ella la fuente se salta); activo; max_bytes.
+# Verificadas el 16/12/2026 desde el servidor (docs/DISENO-INTELIGENCIA-CIBER.md §13).
+_INTEL_FUENTES_TABLA = [
+    # ---- Autoridades y CERT (nivel 1)
+    ("cisa_avisos", "CISA · avisos y alertas", "rss", "https://www.cisa.gov/cybersecurity-advisories/all.xml", 1, "referencia", "en", 60, {}),
+    ("cisa_kev", "CISA · vulnerabilidades explotadas (KEV)", "kev", "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json", 1, "global", "en", 360, {"max_bytes": 3 << 20}),
+    ("cisa_news", "CISA · noticias", "rss", "https://www.cisa.gov/news.xml", 1, "referencia", "en", 60, {"filtro": "ciber"}),
+    ("ic3_psa", "FBI IC3 · anuncios de servicio público", "rss", "https://www.ic3.gov/PSA/RSS", 1, "referencia", "en", 60, {}),
+    ("fsisac", "FS-ISAC · noticias públicas", "rss", "https://www.fsisac.com/newsroom/rss.xml", 1, "referencia", "en", 240, {"filtro": "ciber"}),
+    ("certeu_ti", "CERT-EU · inteligencia de amenazas", "rss", "https://cert.europa.eu/publications/threat-intelligence-rss", 1, "referencia", "en", 120, {}),
+    ("certeu_av", "CERT-EU · avisos de seguridad", "rss", "https://cert.europa.eu/publications/security-advisories-rss", 1, "referencia", "en", 120, {"filtro": "inventario"}),
+    ("europol", "Europol · noticias", "rss", "https://www.europol.europa.eu/cms/api/rss/news", 1, "referencia", "en", 240, {"filtro": "ciber"}),
+    ("certfr_alerte", "CERT-FR · alertas", "rss", "https://cert.cyber.gouv.fr/alerte/feed/", 1, "referencia", "fr", 60, {"filtro": "inventario"}),
+    ("certfr_avis", "CERT-FR · avisos", "rss", "https://cert.cyber.gouv.fr/avis/feed/", 1, "referencia", "fr", 120, {"filtro": "inventario"}),
+    ("certfr_cti", "CERT-FR · inteligencia (CTI)", "rss", "https://cert.cyber.gouv.fr/cti/feed/", 1, "referencia", "fr", 120, {}),
+    ("ncsc_uk_rep", "NCSC (Reino Unido) · informes", "rss", "https://www.ncsc.gov.uk/api/1/services/v1/report-rss-feed.xml", 1, "referencia", "en", 120, {}),
+    ("ncsc_uk_news", "NCSC (Reino Unido) · noticias", "rss", "https://www.ncsc.gov.uk/api/1/services/v1/news-rss-feed.xml", 1, "referencia", "en", 120, {}),
+    ("ncsc_nl", "NCSC (Países Bajos) · avisos", "rss", "https://advisories.ncsc.nl/rss/advisories", 1, "referencia", "en", 120, {"filtro": "inventario"}),
+    ("cccs", "Canadá CCCS · alertas y avisos", "rss", "https://www.cyber.gc.ca/api/cccs/atom/v1/get?feed=alerts_advisories&lang=en", 1, "referencia", "en", 120, {"filtro": "inventario"}),
+    ("jpcert", "JPCERT/CC · noticias", "rss", "https://www.jpcert.or.jp/english/rss/jpcert-en.rdf", 1, "global", "en", 360, {}),
+    ("csa_sg", "Singapur CSA · alertas", "rss", "https://www.csa.gov.sg/alerts-and-advisories/alerts/rss.xml", 1, "global", "en", 240, {"filtro": "inventario"}),
+    ("certbr", "CERT.br (Brasil)", "rss", "https://cert.br/rss/certbr-rss.xml", 1, "vecino", "pt", 240, {}),
+    ("ecucert", "EcuCERT (Ecuador)", "rss", "https://www.ecucert.gob.ec/feed/", 1, "vecino", "es", 240, {}),
+    # Supervisores pares: qué les piden otros supervisores a sus bancos
+    ("bce_sup", "BCE · Supervisión Bancaria", "rss", "https://www.bankingsupervision.europa.eu/rss/press.html", 1, "referencia", "en", 360, {"filtro": "ciber", "supervisor": True}),
+    ("eba", "EBA · comunicados", "rss", "https://www.eba.europa.eu/rss.xml", 1, "referencia", "en", 360, {"filtro": "ciber", "supervisor": True}),
+    ("occ_bol", "OCC (EE. UU.) · boletines", "rss", "https://www.occ.gov/rss/occ_bulletins.xml", 1, "referencia", "en", 360, {"filtro": "ciber", "supervisor": True}),
+    ("occ_news", "OCC (EE. UU.) · noticias", "rss", "https://www.occ.gov/rss/occ_news.xml", 1, "referencia", "en", 360, {"filtro": "ciber", "supervisor": True}),
+    ("fed", "Reserva Federal · prensa", "rss", "https://www.federalreserve.gov/feeds/press_all.xml", 1, "referencia", "en", 360, {"filtro": "ciber", "supervisor": True}),
+    ("boe", "Bank of England / PRA", "rss", "https://www.bankofengland.co.uk/rss/news", 1, "referencia", "en", 360, {"filtro": "ciber", "supervisor": True}),
+    ("hkma", "HKMA (Hong Kong)", "rss", "https://www.hkma.gov.hk/eng/other-information/rss/rss_press-release.xml", 1, "global", "en", 360, {"filtro": "ciber", "supervisor": True}),
+    ("fsb", "FSB", "rss", "https://www.fsb.org/feed/", 1, "global", "en", 720, {"filtro": "ciber", "supervisor": True}),
+    ("bis", "BIS · publicaciones", "rss", "https://www.bis.org/doclist/bis_fsi_publs.rss", 1, "global", "en", 720, {"filtro": "ciber", "supervisor": True}),
+    # Sin RSS propio o que bloquean al servidor: se leen con Google News acotado a sus sitios (nivel 1 por dominio)
+    ("gn_autoridades_latam", "Autoridades de Latinoamérica (vía Google News)", "google",
+     _gn("(site:csirt.gob.cl OR site:colcert.gov.co OR site:cert.br OR site:gob.pe OR site:ecucert.gob.ec OR site:gob.mx OR site:argentina.gob.ar) (alerta OR ciberseguridad OR vulnerabilidad OR phishing) when:14d"),
+     1, "vecino", "es", 360, {"consulta": "latam"}),
+    ("gn_supervisores", "Supervisores pares (vía Google News)", "google",
+     _gn("(site:dfs.ny.gov OR site:cmfchile.cl OR site:superfinanciera.gov.co OR site:bcb.gov.br OR site:cnbv.gob.mx OR site:bcra.gob.ar OR site:asfi.gob.bo OR site:bde.es) (ciberseguridad OR cybersecurity OR ciberriesgo OR ciberataque) when:30d"),
+     1, "referencia", "es", 720, {"supervisor": True, "consulta": "supervisores"}),
+    ("gn_autoridades_eu", "INCIBE, CCN-CERT, CSA y MAS (vía Google News)", "google",
+     _gn("(site:incibe.es OR site:ccn-cert.cni.es OR site:mas.gov.sg OR site:nsa.gov OR site:fincen.gov) (alerta OR advisory OR ciberseguridad OR cybersecurity) when:14d"),
+     1, "referencia", "es", 360, {"consulta": "eu"}),
+    # ---- Investigación de amenazas (nivel 2)
+    ("msft", "Microsoft Threat Intelligence", "rss", "https://www.microsoft.com/en-us/security/blog/topic/threat-intelligence/feed/", 2, "global", "en", 120, {}),
+    ("google_ti", "Google Threat Intelligence / Mandiant", "rss", "https://cloudblog.withgoogle.com/topics/threat-intelligence/rss/", 2, "global", "en", 120, {}),
+    ("unit42", "Palo Alto Unit 42", "rss", "https://unit42.paloaltonetworks.com/feed/", 2, "global", "en", 120, {}),
+    ("talos", "Cisco Talos", "rss", "https://blog.talosintelligence.com/rss/", 2, "global", "en", 120, {}),
+    ("securelist", "Kaspersky Securelist", "rss", "https://securelist.com/feed/", 2, "global", "en", 120, {}),
+    ("kaspersky_latam", "Kaspersky Latinoamérica", "rss", "https://latam.kaspersky.com/blog/feed/", 2, "vecino", "es", 120, {}),
+    ("welive_es", "ESET WeLiveSecurity (español)", "rss", "https://www.welivesecurity.com/es/rss/feed/", 2, "vecino", "es", 120, {}),
+    ("welive_en", "ESET WeLiveSecurity", "rss", "https://www.welivesecurity.com/en/rss/feed/", 2, "global", "en", 120, {}),
+    ("checkpoint", "Check Point Research", "rss", "https://research.checkpoint.com/feed/", 2, "global", "en", 120, {}),
+    ("sentinelone", "SentinelOne Labs", "rss", "https://www.sentinelone.com/labs/feed/", 2, "global", "en", 120, {}),
+    ("crowdstrike", "CrowdStrike", "rss", "https://www.crowdstrike.com/en-us/blog/feed", 2, "global", "en", 120, {}),
+    ("proofpoint", "Proofpoint", "rss", "https://www.proofpoint.com/us/rss.xml", 2, "global", "en", 120, {}),
+    ("groupib", "Group-IB (fraude bancario)", "rss", "https://www.group-ib.com/feed/blogfeed/", 2, "global", "en", 120, {}),
+    ("recordedfuture", "Recorded Future / Insikt", "rss", "https://www.recordedfuture.com/feed", 2, "global", "en", 120, {}),
+    ("threatfabric", "ThreatFabric (malware móvil bancario)", "rss", "https://www.threatfabric.com/blogs/rss.xml", 2, "global", "en", 240, {}),
+    ("rapid7", "Rapid7", "rss", "https://www.rapid7.com/rss.xml", 2, "global", "en", 120, {}),
+    ("watchtowr", "watchTowr Labs", "rss", "https://labs.watchtowr.com/rss/", 2, "global", "en", 240, {}),
+    ("arcticwolf", "Arctic Wolf", "rss", "https://arcticwolf.com/resources/category/blog/feed/", 2, "global", "en", 240, {}),
+    ("dfir", "The DFIR Report", "rss", "https://thedfirreport.com/feed/", 2, "global", "en", 240, {}),
+    ("lumu", "Lumu (Colombia)", "rss", "https://lumu.io/blog/feed/", 2, "vecino", "en", 240, {}),
+    ("zscaler", "Zscaler ThreatLabz", "rss", "https://www.zscaler.com/blogs/feeds/security-research", 2, "global", "en", 240, {}),
+    ("sans", "SANS Internet Storm Center", "rss", "https://isc.sans.edu/rssfeed.xml", 2, "global", "en", 240, {}),
+    ("malwarebytes", "Malwarebytes Labs", "rss", "https://www.malwarebytes.com/blog/feed/index.xml", 2, "global", "en", 240, {}),
+    # ---- Prensa especializada (nivel 3)
+    ("therecord", "The Record", "rss", "https://therecord.media/feed", 3, "global", "en", 120, {}),
+    ("bleeping", "BleepingComputer", "rss", "https://www.bleepingcomputer.com/feed/", 3, "global", "en", 120, {}),
+    ("thehackernews", "The Hacker News", "rss", "https://feeds.feedburner.com/TheHackersNews", 3, "global", "en", 120, {}),
+    ("securityweek", "SecurityWeek", "rss", "https://www.securityweek.com/feed/", 3, "global", "en", 120, {}),
+    ("darkreading", "Dark Reading", "rss", "https://www.darkreading.com/rss.xml", 3, "global", "en", 120, {}),
+    ("cyberscoop", "CyberScoop", "rss", "https://cyberscoop.com/feed/", 3, "global", "en", 120, {}),
+    ("helpnet", "Help Net Security", "rss", "https://www.helpnetsecurity.com/feed/", 3, "global", "en", 120, {}),
+    ("bankinfosec", "BankInfoSecurity", "rss", "https://www.bankinfosecurity.com/rss-feeds?type=main", 3, "global", "en", 120, {}),
+    ("cybersecdive", "Cybersecurity Dive", "rss", "https://www.cybersecuritydive.com/feeds/news/", 3, "global", "en", 120, {}),
+    ("infosec_mag", "Infosecurity Magazine", "rss", "https://www.infosecurity-magazine.com/rss/news/", 3, "global", "en", 120, {}),
+    ("hispasec", "Una al Día (Hispasec)", "rss", "https://unaaldia.hispasec.com/feed/", 3, "referencia", "es", 240, {}),
+    ("seguinfo", "Segu-Info (Argentina)", "rss", "https://blog.segu-info.com.ar/feeds/posts/default", 3, "vecino", "es", 120, {}),
+    ("dpl", "DPL News", "rss", "https://dplnews.com/feed/", 3, "vecino", "es", 240, {"filtro": "ciber"}),
+    ("canaltech", "Canaltech Segurança", "rss", "https://canaltech.com.br/rss/seguranca/", 3, "vecino", "pt", 240, {}),
+    # ---- Vulnerabilidades
+    ("psirt_forti", "Fortinet PSIRT", "rss", "https://filestore.fortinet.com/fortiguard/rss/ir.xml", 1, "global", "en", 240, {}),
+    ("psirt_cisco", "Cisco PSIRT", "rss", "https://sec.cloudapps.cisco.com/security/center/psirtrss20/CiscoSecurityAdvisory.xml", 1, "global", "en", 240, {"filtro": "inventario"}),
+    ("psirt_pan", "Palo Alto Networks PSIRT", "rss", "https://security.paloaltonetworks.com/rss.xml", 1, "global", "en", 240, {}),
+    ("euvd", "ENISA EUVD · vulnerabilidades explotadas", "euvd", "https://euvdservices.enisa.europa.eu/api/exploitedvulnerabilities", 1, "global", "en", 360, {}),
+    ("nvd", "NVD · CVE críticos del inventario", "nvd", "https://services.nvd.nist.gov/rest/json/cves/2.0", 1, "global", "en", 360, {"max_bytes": 3 << 20}),
+    # ---- Ransomware y filtraciones (nivel 4: rastreadores)
+    ("rwl_recent", "ransomware.live · víctimas recientes (sector financiero)", "rwl", "https://api.ransomware.live/v2/recentvictims", 4, "global", "en", 120, {}),
+    ("ransomlook", "RansomLook · publicaciones recientes", "ransomlook", "https://www.ransomlook.io/api/recent/50", 4, "global", "en", 120, {}),
+    # ---- Indicadores técnicos y exposición (nivel 4; no entran al aviso diario: van al panel y al CSV)
+    ("feodo", "abuse.ch Feodo Tracker (botnets bancarias)", "feodo", "https://feodotracker.abuse.ch/downloads/ipblocklist.json", 4, "global", "en", 360, {}),
+    ("hibp", "Have I Been Pwned · filtraciones públicas", "hibp", "https://haveibeenpwned.com/api/v3/breaches", 4, "global", "en", 720, {"max_bytes": 3 << 20}),
+    ("openphish", "OpenPhish · feed comunitario (marcas peruanas)", "openphish", "https://raw.githubusercontent.com/openphish/public_feed/refs/heads/main/feed.txt", 4, "pe", "en", 360, {}),
+    ("otx", "AlienVault OTX · pulsos bancarios y de la región", "otx", "https://otx.alienvault.com/api/v1/search/pulses", 4, "global", "en", 360, {"clave_env": "OTX_API_KEY"}),
+    ("malwarebazaar", "MalwareBazaar · familias bancarias", "malwarebazaar", "https://mb-api.abuse.ch/api/v1/", 4, "global", "en", 720, {"clave_env": "MALWAREBAZAAR_KEY"}),
+    # ---- Mastodon (infosec.exchange) y X por RSSHub (nivel 4: exigen corroboración)
+    ("mast_krebs", "Mastodon · @briankrebs", "rss", "https://infosec.exchange/@briankrebs.rss", 4, "global", "en", 180, {}),
+    ("x_inteligencia", "X · cuentas oficiales de inteligencia (RSSHub)", "x", "", 4, "global", "en", 180, {"activo": False}),
+    # ---- Búsquedas diarias en Google News (es/en/pt), de a una y espaciadas: Google responde 429 si se pide en ráfaga
+    ("gn_fbi_cisa", "Google News · alertas FBI/CISA sobre herramientas", "google", _gn("FBI OR CISA alerta herramienta ciberataque bancos when:7d"), 4, "global", "es", 240, {"consulta": "alertas"}),
+    ("gn_ia_ofensiva", "Google News · IA ofensiva contra bancos", "google", _gn('"AI" offensive framework banks attack when:2d', "en-US", "US", "US:en"), 4, "global", "en", 240, {"consulta": "ia"}),
+    ("gn_vecinos", "Google News · ciberataques a bancos de la región", "google", _gn("ciberataque banco (Chile OR Colombia OR Ecuador OR Bolivia OR Brasil OR Argentina OR México) when:2d"), 4, "vecino", "es", 240, {"consulta": "vecinos"}),
+    ("gn_troyano", "Google News · troyanos bancarios en Latinoamérica", "google", _gn("troyano bancario América Latina when:14d"), 4, "vecino", "es", 240, {"consulta": "troyano"}),
+    ("gn_europa", "Google News · ransomware en bancos de Europa", "google", _gn("ransomware banco Europa when:14d"), 4, "referencia", "es", 240, {"consulta": "europa"}),
+    ("gn_eeuu", "Google News · ataques a bancos de EE. UU.", "google", _gn("ataque banco ransomware Estados Unidos when:14d"), 4, "referencia", "es", 240, {"consulta": "eeuu"}),
+    ("gn_pt_hacker", "Google News · ataque hacker a bancos (portugués)", "google", _gn("ataque hacker banco when:2d", "pt-BR", "BR", "BR:pt-419"), 4, "vecino", "pt", 240, {"consulta": "pt1"}),
+    ("gn_pt_vazamento", "Google News · vazamento de dados de bancos (portugués)", "google", _gn("vazamento de dados banco when:2d", "pt-BR", "BR", "BR:pt-419"), 4, "vecino", "pt", 240, {"consulta": "pt2"}),
+    ("gn_pt_pix", "Google News · golpes Pix y malware (portugués)", "google", _gn("golpe Pix malware when:14d", "pt-BR", "BR", "BR:pt-419"), 4, "vecino", "pt", 240, {"consulta": "pt3"}),
+    ("gn_vigilados", "Google News · temas vigilados", "google_vigilados", "", 4, "global", "es", 240, {}),
+]
+# ransomware.live por país (lista completa del país; el sector financiero se filtra al leer). EE. UU. y el resto del mundo
+# salen de «víctimas recientes» (la lista completa de EE. UU. pesa > 3 MB).
+for _pais in ("CL", "CO", "EC", "BO", "BR", "AR", "MX", "ES"):
+    _INTEL_FUENTES_TABLA.append((f"rwl_{_pais.lower()}", f"ransomware.live · {_pais}", "rwl", f"https://api.ransomware.live/v2/countryvictims/{_pais}",
+                                 4, "vecino" if _pais != "ES" else "referencia", "en", 360, {"pais": _pais}))
+INTEL_FUENTES = [{"id": t[0], "nombre": t[1], "formato": t[2], "url": t[3], "nivel": t[4], "region": t[5], "idioma": t[6],
+                  "cada_min": t[7], **t[8]} for t in _INTEL_FUENTES_TABLA]
+del _INTEL_FUENTES_TABLA
+CONFIG.setdefault("inteligencia", {}).setdefault("fuentes", INTEL_FUENTES)
+CONFIG["inteligencia"].setdefault("inmediato", True)  # aviso inmediato (§8): decisión del analista, 16/12/2026
+
+# ===== fin del módulo de inteligencia =====
+
+
 def _diagnostico_proceso():
     """Deja en el registro por qué muere el proceso: fallos nativos, excepciones de hilos, señales y un pulso con
     la memoria y lo que está corriendo (para diagnosticar caídas en Railway)."""

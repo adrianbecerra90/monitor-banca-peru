@@ -349,7 +349,56 @@ Reglas para quien implemente:
 
 ## 13. Registro de verificación de fuentes
 
-(Lo completa la fase 1: fuente · estado · URL final · observaciones.)
+Verificación del 16/12/2026 desde el servidor (VM, la misma red desde la que leerá el monitor), con `scripts/verificar_fuentes.py`: código HTTP, formato, número de ítems y fecha del más reciente. Se probaron ~190 URL en tres rondas; quedan **100 fuentes activas** en `CONFIG["inteligencia"]["fuentes"]` (lista base `INTEL_FUENTES` en `server.py`) y la última pasada de la lista final dio 94 de 96 URL con contenido reconocible (las dos restantes se explican abajo: NVD sin filtros pesa más de 3 MB por diseño —el lector pide solo CVE críticos de 24 h— y OpenPhish es texto plano). No hay lectura de páginas HTML: toda fuente sin feed se descarta o se cubre con Google News acotado a su sitio.
+
+**Activas (URL final y observaciones)**
+
+| Grupo | Fuentes | Observaciones |
+|---|---|---|
+| Autoridades EE. UU. | CISA avisos `cisa.gov/cybersecurity-advisories/all.xml`, CISA KEV (JSON), CISA noticias `cisa.gov/news.xml`, FBI IC3 PSA `ic3.gov/PSA/RSS`, FS-ISAC `fsisac.com/newsroom/rss.xml` | El feed de avisos de CISA pesa 3 MB: se lee en flujo (primeros 2 MB, que traen los ítems más nuevos). KEV pesa 2 MB (tope 3 MB). IC3 publica pocos PSA (el más reciente del 05/12). |
+| Autoridades Europa | CERT-EU (inteligencia y avisos), Europol `europol.europa.eu/cms/api/rss/news` (la URL de §4.1 redirige), CERT-FR (alertas, avisos y CTI; **cambió de dominio**: `cert.cyber.gouv.fr/.../feed/`), NCSC Reino Unido (informes y noticias), NCSC Países Bajos | Los feeds de producto (CERT-EU avisos, CERT-FR, NCSC-NL) solo entran si nombran un producto del inventario o una explotación (filtro `inventario`). |
+| Otras autoridades | Canadá CCCS (Atom `cyber.gc.ca/api/cccs/atom/v1/get?...`), JPCERT/CC `.../english/rss/jpcert-en.rdf`, Singapur CSA `csa.gov.sg/alerts-and-advisories/alerts/rss.xml`, CERT.br `cert.br/rss/certbr-rss.xml`, EcuCERT `ecucert.gob.ec/feed/` | CERT.br y EcuCERT publican poco (último ítem de nov. y may. 2026). |
+| Supervisores pares | BCE Supervisión Bancaria `bankingsupervision.europa.eu/rss/press.html`, EBA `eba.europa.eu/rss.xml`, OCC (boletines y noticias), Reserva Federal, Bank of England/PRA, HKMA, FSB, BIS | Filtro `ciber`: de cada uno solo entra lo que habla de ciberseguridad, incidentes o resiliencia. |
+| Autoridades vía Google News (`site:`) | Latinoamérica (csirt.gob.cl, colcert.gov.co, cert.br, gob.pe, ecucert, gob.mx, argentina.gob.ar), supervisores (dfs.ny.gov, cmfchile.cl, superfinanciera.gov.co, bcb.gov.br, cnbv.gob.mx, bcra.gob.ar, asfi.gob.bo, bde.es), INCIBE/CCN-CERT/MAS/NSA/FinCEN | Sustituyen a las que bloquean al servidor o no tienen feed. El nivel de cada ítem se toma del dominio del medio (un titular de `ic3.gov` es nivel 1). Google responde 429 en ráfaga: una consulta cada 45 s como mínimo. |
+| Investigación (nivel 2) | Microsoft, Google/Mandiant `cloudblog.withgoogle.com/topics/threat-intelligence/rss/`, Unit 42, Talos, Securelist, Kaspersky Latam, ESET WeLiveSecurity (es y en), Check Point, SentinelOne, CrowdStrike, Proofpoint, Group-IB `group-ib.com/feed/blogfeed/`, Recorded Future, ThreatFabric `threatfabric.com/blogs/rss.xml`, Rapid7 `rapid7.com/rss.xml`, watchTowr, Arctic Wolf, The DFIR Report, Lumu, Zscaler `zscaler.com/blogs/feeds/security-research`, SANS ISC, Malwarebytes | WeLiveSecurity y The DFIR Report publican con baja frecuencia (último ítem de nov. y ago.). |
+| Prensa (nivel 3) | The Record, BleepingComputer, The Hacker News, SecurityWeek, Dark Reading, CyberScoop, Help Net Security, BankInfoSecurity, Cybersecurity Dive, Infosecurity Magazine, Una al Día, Segu-Info (Atom), DPL News, Canaltech Segurança | |
+| Vulnerabilidades | CISA KEV, ENISA EUVD (`euvdservices.enisa.europa.eu/api/exploitedvulnerabilities`), NVD API 2.0 (CVSS ≥ 9 y producto del inventario), PSIRT de Fortinet (`filestore.fortinet.com/fortiguard/rss/ir.xml`), Cisco y Palo Alto, EPSS (`api.first.org`, se consulta por lotes) | EUVD y NVD solo generan ítems si nombran un producto del inventario. |
+| Ransomware y filtraciones | ransomware.live (víctimas recientes de todo el mundo + lista completa de CL, CO, EC, BO, BR, AR, MX, ES; se filtra sector financiero), RansomLook | La lista completa de EE. UU. pesa > 3 MB: EE. UU. sale de «víctimas recientes». Perú lo sigue cubriendo el módulo de ciberseguridad existente. |
+| Indicadores y exposición | Feodo Tracker, Have I Been Pwned (`.pe` y entidades peruanas), OpenPhish (`raw.githubusercontent.com/openphish/public_feed/.../feed.txt`; marcas peruanas con `marca_imitada`) | Los indicadores van a la tabla `intel_ioc` (panel y CSV), no al aviso. |
+| Redes | Mastodon `@briankrebs` (nivel 4). X por RSSHub: implementada y **desactivada** por defecto | X no se pudo verificar desde la VM (exige la sesión de X del RSSHub y comparte su cupo). |
+| Google News (es/en/pt) | 9 consultas de §4.8 + una por tema vigilado | Las consultas poco frecuentes usan `when:14d` o `when:7d` en vez de `when:2d` (con 2 días devolvían 0 ítems); la deduplicación evita repetidos. |
+| Con clave (se saltan sin la variable) | AlienVault OTX (`OTX_API_KEY`), MalwareBazaar (`MALWAREBAZAAR_KEY`) | Implementadas, **sin probar** (no hay claves). Sin la variable la fuente aparece «omitida» y no cuenta como falla. |
+
+**Descartadas (y por qué)**
+
+| Fuente | Motivo | Cobertura alternativa |
+|---|---|---|
+| NSA (avisos) | 403; el RSS devuelve 0 ítems | Avisos conjuntos en CISA; Google News `site:nsa.gov` |
+| FinCEN | HTTP 404 en las rutas RSS probadas; la página no trae feed | Google News `site:fincen.gov` |
+| ENISA noticias | sin RSS (404 en cuatro rutas) | Google News |
+| INCIBE-CERT | tiempo agotado desde el servidor (3 URL) | Google News `site:incibe.es` |
+| CCN-CERT | 403 | Google News `site:ccn-cert.cni.es` |
+| BSI | el RSS de noticias da 404; el de CERT-Bund (WID) trae 250 avisos de producto: ruido | KEV/NVD/CERT-FR |
+| PeCERT, CNSD (gob.pe) | 404 o sin feed | Google News `site:gob.pe` |
+| CSIRT Chile | 403 (protección anti-bots) | Google News `site:csirt.gob.cl` |
+| CMF Chile, ColCERT, CTIR Gov, Banco Central do Brasil, CERT-MX, CONDUSEF, CERT.ar, CERTuy, ASBANC | solo HTML (o con JavaScript), sin feed | Google News por sitio |
+| NYDFS, FFIEC | 403 | Google News `site:dfs.ny.gov` |
+| MAS Singapur | 404 | Google News `site:mas.gov.sg` |
+| ACSC Australia | tiempo agotado | — |
+| Microsoft MSRC | feed de todas las CVE (> 3 MB): ruido | KEV, NVD, EUVD |
+| Citrix, Ivanti, F5, VMware/Broadcom, Oracle CPU, SAP | sin RSS público (404 o HTML) | KEV, NVD, EUVD |
+| Trend Micro (DNS), Sophos X-Ops (tiempo agotado), IBM X-Force (certificado SSL no válido desde el servidor) | no responden desde el servidor | — |
+| Zimperium, Lookout, Axur, Netcraft | 404 | — |
+| Huntress, CISO Advisor | 403 | — |
+| Metabase Q | la URL redirige a otro sitio | — |
+| Scitum, Cleafy, Elastic Security Labs, CSO España, Tecmundo, KrebsOnSecurity | bloqueo anti-bots, solo HTML, > 3 MB, DNS, sin contenido o ruta que devuelve HTML | Krebs por Mastodon |
+| Mastodon por etiqueta (#ransomware, #threatintel, #banking) y @campuscodi | el RSS responde vacío | — |
+| FortiGuard (blog) | la ruta devuelve HTML | PSIRT de Fortinet |
+| PhishTank, VulnCheck KEV, GreyNoise, Shadowserver | claves opcionales: decisión 5 (§14), no | — |
+| GitHub Security Advisories, CVE List (cvelistV5) | opcionales/respaldo de NVD; no se implementan en esta etapa | NVD, EUVD, KEV |
+
+**Marco de fraude financiero (§5.6, fase 1).** MITRE sí publicó uno: **F3 (Fight Financial Fraud Framework)**, del Center for Threat-Informed Defense, versión 1.3, en formato STIX abierto (`center-for-threat-informed-defense/fight-fraud-framework`, archivo `public/f3-stix.json`, ~250 KB, 153 técnicas en 8 tácticas). Se integró en el catálogo compacto: `scripts/attack_catalogo.py` también lo lee y sus técnicas (IDs `F1001`…) entran a `attack_catalogo.json` con dominio `f3`, de modo que el fraude a clientes (que ATT&CK no cubre) puede clasificarse con ellas. Las categorías propias del monitor siguen siendo la clasificación principal del fraude.
+
 
 ## 14. Decisiones pendientes de Adrián
 

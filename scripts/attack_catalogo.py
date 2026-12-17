@@ -10,6 +10,7 @@ Uso:
     python3 scripts/attack_catalogo.py --salida otro.json
 
 Fuente: https://github.com/mitre-attack/attack-stix-data (carpetas enterprise-attack/ y mobile-attack/).
+También incluye F3 (marco de fraude financiero de MITRE; IDs F…) para lo que ATT&CK no cubre.
 Cada elemento del catálogo: {"id", "n" nombre, "t" tácticas, "k" tipo (tecnica|grupo|software|mitigacion),
 "a" alias, "m" mitigaciones (IDs M…), "u" url, "d" dominio (enterprise|mobile)}.
 """
@@ -22,14 +23,16 @@ import urllib.request
 from datetime import datetime, timezone
 
 BASE_URL = "https://raw.githubusercontent.com/mitre-attack/attack-stix-data/master/{d}/{d}.json"
-DOMINIOS = ("enterprise-attack", "mobile-attack")
+# F3 (MITRE Fight Financial Fraud Framework, Center for Threat-Informed Defense): fraude financiero, mismo formato STIX
+URL_F3 = "https://raw.githubusercontent.com/center-for-threat-informed-defense/fight-fraud-framework/main/public/f3-stix.json"
+DOMINIOS = ("enterprise-attack", "mobile-attack", "f3")
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RUTAS_URL = {"tecnica": "techniques", "grupo": "groups", "software": "software", "mitigacion": "mitigations"}
 
 
 def descargar(dominio, destino):
     ruta = os.path.join(destino, f"{dominio}.json")
-    req = urllib.request.Request(BASE_URL.format(d=dominio), headers={"User-Agent": "attack-catalogo/1.0"})
+    req = urllib.request.Request(URL_F3 if dominio == "f3" else BASE_URL.format(d=dominio), headers={"User-Agent": "attack-catalogo/1.0"})
     with urllib.request.urlopen(req, timeout=120) as r, open(ruta, "wb") as f:
         while True:
             b = r.read(1 << 20)
@@ -41,12 +44,14 @@ def descargar(dominio, destino):
 
 def id_externo(o):
     for r in o.get("external_references", []):
-        if r.get("source_name") in ("mitre-attack", "mitre-mobile-attack") and r.get("external_id"):
+        if r.get("source_name") in ("mitre-attack", "mitre-mobile-attack", "mitre-f3") and r.get("external_id"):
             return r["external_id"]
     return None
 
 
 def url_de(tipo, id_):
+    if id_.startswith("F") and id_[1:].isdigit():
+        return f"https://ctid.mitre.org/fraud/#/techniques/{id_}"
     ruta = RUTAS_URL[tipo]
     return f"https://attack.mitre.org/{ruta}/{id_.replace('.', '/')}/" if tipo == "tecnica" else f"https://attack.mitre.org/{ruta}/{id_}/"
 
@@ -68,7 +73,7 @@ def procesar(ruta, dominio, catalogo):
                 "course-of-action": "mitigacion"}[t]
         alias = [a for a in (o.get("aliases") or o.get("x_mitre_aliases") or []) if a and a != o["name"]]
         el = {"id": id_, "n": o["name"], "t": [k["phase_name"] for k in o.get("kill_chain_phases", [])],
-              "k": tipo, "a": alias, "m": [], "d": "mobile" if dominio == "mobile-attack" else "enterprise"}
+              "k": tipo, "a": alias, "m": [], "d": {"mobile-attack": "mobile", "f3": "f3"}.get(dominio, "enterprise")}
         por_stix[o["id"]] = el
     for o in objs:  # mitigaciones: relación "mitigates" de course-of-action a attack-pattern
         if o.get("type") == "relationship" and o.get("relationship_type") == "mitigates" and vigente(o):
@@ -89,7 +94,7 @@ def procesar(ruta, dominio, catalogo):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--dir", help="carpeta con enterprise-attack.json y mobile-attack.json (si no, se descargan)")
+    ap.add_argument("--dir", help="carpeta con enterprise-attack.json, mobile-attack.json y f3.json (si no, se descargan)")
     ap.add_argument("--salida", default=os.path.join(RAIZ, "attack_catalogo.json"))
     a = ap.parse_args()
     tmp = None
