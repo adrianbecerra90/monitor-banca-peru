@@ -7226,7 +7226,7 @@ def revisar_alertas_ciber_existentes(dias=30):
 # --------------------------------------------------------------------------
 
 FUENTES_CIBER = {"ransomware_live": 60, "telegram": 15, "dominios": 360, "urlhaus": 60, "threatfox": 60,
-                 "infostealers": 720, "telegram_sesion": 10, "filtraciones": 360, "actores_x": 30}  # minutos
+                 "infostealers": 720, "telegram_sesion": 10, "filtraciones": 360, "actores_x": 30, "foros": 120}  # minutos
 CANALES_TELEGRAM = ["ransomfeednews", "ransomlook"]
 # Actores y canales vigilados: de ellos se registra todo (no solo lo que toca al SF) y se buscan sus alias en X
 ACTORES_VIGILADOS = ["NULLEDPE", "Loco Dave", "STARS 2", "CIAC", "Direwolf"]  # nombres de canal/autor en Telegram
@@ -7694,14 +7694,203 @@ def ciber_actores_x():
     return out
 
 
+# ---------------- Fase 9: foros, sitios de filtración y canales vistos a través de Tor (solo lectura de texto) ----------------
+# Reglas duras (§17.2): nunca se descargan archivos ni muestras; no se ejecuta JavaScript; no se publica ni se contacta; no se eluden CAPTCHA
+# ni protecciones anti-bots (la fuente queda «bloqueada»); no se crean cuentas (los foros que la exigen quedan «requiere_cuenta» hasta que
+# Adrián ponga FORO_<ID>_USER y FORO_<ID>_PASS); se enmascaran datos personales antes de guardar; las URL .onion no se guardan como enlaces.
+FOROS_TOR = os.environ.get("TOR_SOCKS", "tor:9050")
+FOROS_MAX_BYTES = 600_000
+FOROS_ESPERA_SITIO = 8
+FOROS_POR_PASADA = 6
+FOROS_LISTAS = {  # listas públicas de direcciones (se renuevan cada día)
+    "grupos": "https://api.ransomware.live/v2/groups",
+    "foros": "https://raw.githubusercontent.com/fastfire/deepdarkCTI/main/forum.md",
+    "telegram": "https://raw.githubusercontent.com/fastfire/deepdarkCTI/main/telegram.md",
+}
+FOROS_BLOQUEO = re.compile(r"captcha|hcaptcha|recaptcha|ddos[- ]?guard|checking your browser|just a moment|verify (that )?you are (a )?human|"
+                           r"attention required|anti-?bot|are you a robot|protection against ddos|enable javascript and cookies|cf-chl|"
+                           r"access denied|queue|please wait while", re.I)
+FOROS_LOGIN = re.compile(r"type=[\"']password[\"']|name=[\"']password[\"']|log ?in to (view|continue|access)|sign in to (view|continue)|"
+                         r"you must be (logged|registered)|registration required|solo usuarios registrados|inicia sesi", re.I)
+_FOROS_ESTADO = {}
+_FOROS_LISTA_CACHE = {"fecha": "", "sitios": []}
+_FOROS_I = [0]
+
+
+def _socks5_abrir(host, puerto, proxy=FOROS_TOR, timeout=60):
+    """Conexión TCP a través de un proxy SOCKS5 con resolución remota del nombre (socks5h): imprescindible para .onion. Sin librerías."""
+    import socket as _s
+    ph, pp = proxy.rsplit(":", 1)
+    s = _s.create_connection((ph, int(pp)), timeout=15)
+    s.settimeout(timeout)
+    s.sendall(b"\x05\x01\x00")
+    if s.recv(2) != b"\x05\x00":
+        s.close()
+        raise OSError("el proxy Tor no aceptó el saludo SOCKS5")
+    h = host.encode("idna")
+    s.sendall(b"\x05\x01\x00\x03" + bytes([len(h)]) + h + int(puerto).to_bytes(2, "big"))
+    r = s.recv(4)
+    if len(r) < 4 or r[1] != 0:
+        s.close()
+        raise OSError(f"Tor no pudo abrir {host[:40]} (SOCKS {r[1] if len(r) > 1 else '?'})")
+    resto = {1: 4, 4: 16, 3: 0}.get(r[3], 0)
+    if r[3] == 3:
+        resto = s.recv(1)[0]
+    s.recv(resto + 2)
+    return s
+
+
+def foros_get(url, timeout=60, max_bytes=FOROS_MAX_BYTES):
+    """GET de solo texto por Tor: sigue hasta 3 redirecciones, tope de tamaño, sin cookies de sesión ni JavaScript. Devuelve (código, texto)."""
+    import http.client as _h, ssl as _ssl
+    for _ in range(4):
+        u = urllib.parse.urlsplit(url)
+        if u.scheme not in ("http", "https") or not u.hostname:
+            raise ValueError("URL no válida")
+        sock = _socks5_abrir(u.hostname, u.port or (443 if u.scheme == "https" else 80), timeout=timeout)
+        if u.scheme == "https":
+            ctx = _ssl.create_default_context()
+            if u.hostname.endswith(".onion"):  # los servicios .onion con https usan certificados propios; solo se lee texto
+                ctx.check_hostname, ctx.verify_mode = False, _ssl.CERT_NONE
+            sock = ctx.wrap_socket(sock, server_hostname=u.hostname)
+        c = _h.HTTPConnection(u.hostname, u.port or (443 if u.scheme == "https" else 80), timeout=timeout)
+        c.sock = sock
+        try:
+            c.request("GET", (u.path or "/") + (("?" + u.query) if u.query else ""), headers={
+                "Host": u.netloc, "User-Agent": "Mozilla/5.0 (Windows NT 10.0; rv:128.0) Gecko/20100101 Firefox/128.0",
+                "Accept": "text/html,application/xhtml+xml;q=0.9,*/*;q=0.5", "Accept-Language": "en-US,en;q=0.5",
+                "Accept-Encoding": "identity", "Connection": "close"})
+            r = c.getresponse()
+            if r.status in (301, 302, 303, 307, 308) and r.getheader("Location"):
+                url = urllib.parse.urljoin(url, r.getheader("Location"))
+                continue
+            tipo = (r.getheader("Content-Type") or "").lower()
+            if tipo and not re.match(r"(text/|application/(xhtml|xml|json))", tipo):  # nunca se descarga un binario
+                return r.status, ""
+            cuerpo = r.read(max_bytes)
+            return r.status, cuerpo.decode("utf-8", "replace")
+        finally:
+            c.close()
+    return 310, ""
+
+
+def foros_lista(forzar=False):
+    """Sitios a vigilar: grupos de ransomware con sitio de filtración disponible (ransomware.live) y foros ONLINE de deepdarkCTI, renovados
+    cada día. Cada sitio: {id, nombre, tipo (filtracion|foro), url, requiere_cuenta}."""
+    hoy = f"{ahora():%Y-%m-%d}"
+    if not forzar and _FOROS_LISTA_CACHE["fecha"] == hoy and _FOROS_LISTA_CACHE["sitios"]:
+        return _FOROS_LISTA_CACHE["sitios"]
+    sitios = []
+    try:
+        for g in json.loads(http_get(FOROS_LISTAS["grupos"], timeout=60)):
+            for loc in (g.get("locations") or [])[:1]:
+                if loc.get("available") and loc.get("fqdn"):
+                    sitios.append({"id": "g_" + re.sub(r"\W", "", str(g.get("name", "")).lower())[:30], "nombre": str(g.get("name", ""))[:40],
+                                   "tipo": "filtracion", "url": "http://" + loc["fqdn"] if not str(loc["fqdn"]).startswith("http") else loc["fqdn"],
+                                   "requiere_cuenta": False})
+    except Exception as e:
+        print(f"  Foros: lista de grupos: {type(e).__name__}: {str(e)[:80]}", flush=True)
+    try:
+        md = http_get(FOROS_LISTAS["foros"], timeout=60).decode("utf-8", "replace")
+        for linea in md.splitlines():
+            m = re.match(r"\|\s*\[?([^\]|]+?)\]?\((https?://[^)\s]+)\)\s*\|\s*([A-Za-z]+)", linea)
+            if m and m.group(3).upper() == "ONLINE":
+                nombre = m.group(1).strip()
+                sitios.append({"id": "f_" + re.sub(r"\W", "", nombre.lower())[:30], "nombre": nombre[:40], "tipo": "foro", "url": m.group(2),
+                               "requiere_cuenta": bool(re.search(r"\|\s*(yes|si|sí|registration|login)", linea, re.I))})
+    except Exception as e:
+        print(f"  Foros: lista de foros: {type(e).__name__}: {str(e)[:80]}", flush=True)
+    vistos = set()
+    sitios = [s for s in sitios if not (s["id"] in vistos or vistos.add(s["id"]))]
+    if sitios:
+        _FOROS_LISTA_CACHE.update(fecha=hoy, sitios=sitios)
+    return sitios
+
+
+def _foros_cuerpo_a_lineas(html_):
+    """Texto visible por líneas (título de hilos, víctimas…): sin scripts, estilos ni enlaces de descarga."""
+    h = re.sub(r"(?is)<(script|style|noscript|svg)[^>]*>.*?</\1>", " ", html_)
+    h = re.sub(r"(?i)<br\s*/?>|</(p|div|li|tr|h\d|a|td|span)>", "\n", h)
+    t = html.unescape(re.sub(r"<[^>]+>", " ", h))
+    lineas, vistos = [], set()
+    for l in t.split("\n"):
+        l = re.sub(r"\s+", " ", l).strip()
+        if 12 <= len(l) <= 300 and l not in vistos:
+            vistos.add(l)
+            lineas.append(l)
+    return lineas[:1500]
+
+
+def foros_leer_sitio(s):
+    """Lee la página índice de un sitio y devuelve (estado, alertas, ítems_inteligencia). Estados: ok, bloqueado, requiere_cuenta, caido."""
+    id_ = s["id"].upper().removeprefix("F_").removeprefix("G_")
+    if s.get("requiere_cuenta") and not (os.environ.get(f"FORO_{id_}_USER") and os.environ.get(f"FORO_{id_}_PASS")):
+        return "requiere_cuenta", [], []
+    try:
+        codigo, cuerpo = foros_get(s["url"])
+    except (OSError, ValueError) as e:
+        if "Connection refused" in str(e) or "Name or service not known" in str(e):
+            raise RutaInactiva("Inactiva: no hay contenedor Tor (servicio «tor» del compose)")
+        return "caido", [], []
+    if codigo in (403, 429, 503) or FOROS_BLOQUEO.search(cuerpo[:6000]):
+        return "bloqueado", [], []  # no se eluden CAPTCHA ni anti-bots
+    if codigo >= 400 or not cuerpo.strip():
+        return "caido", [], []
+    if FOROS_LOGIN.search(cuerpo[:20000]) and len(_foros_cuerpo_a_lineas(cuerpo)) < 25:
+        return "requiere_cuenta", [], []
+    alertas, items = [], []
+    host = urllib.parse.urlsplit(s["url"]).hostname or ""
+    for l in _foros_cuerpo_a_lineas(cuerpo):
+        ev = evaluar_alerta_ciber(l, False)
+        if ev and (HECHO_CIBER.search(normalizar(l)) or s["tipo"] == "filtracion"):
+            ev["organizacion"] = sin_datos_personales(l, 80)
+            alertas.append({"id": "foro:" + hashlib.sha1(f"{s['id']}|{l}".encode()).hexdigest()[:16],
+                            "texto": sin_datos_personales(f"[{s['tipo']} · {s['nombre']}] {l}", 600), "url": "",
+                            "fecha": iso(ahora()), "cuenta": f"Foro {s['nombre']}", **ev})
+        elif INTEL_FIN.search(normalizar(l)) and INTEL_AMENAZA.search(l) and len(items) < 20:
+            items.append((sin_datos_personales(l, 250), s))
+    return "ok", alertas, items
+
+
+def ciber_foros():
+    """Fuente del módulo de ciberseguridad (cada 2 h): lee unos pocos sitios por pasada, de a uno, a través de Tor."""
+    if not CONFIG.get("foros", {}).get("activo", True):
+        raise RutaInactiva("Inactiva: foros desactivados")
+    sitios = foros_lista()
+    if not sitios:
+        raise RutaInactiva("Inactiva: sin lista de sitios")
+    out, inicio = [], time.time()
+    items_intel = []
+    for _ in range(FOROS_POR_PASADA):
+        if time.time() - inicio > 420:
+            break
+        s = sitios[_FOROS_I[0] % len(sitios)]
+        _FOROS_I[0] += 1
+        t0 = time.time()
+        est, al, it = foros_leer_sitio(s)
+        _FOROS_ESTADO[s["id"]] = {"nombre": s["nombre"], "tipo": s["tipo"], "estado": est, "revisado": iso(ahora()), "hallazgos": len(al), "seg": round(time.time() - t0, 1)}
+        out += al
+        items_intel += it
+        time.sleep(FOROS_ESPERA_SITIO)
+    ESTADO["foros"] = dict(_FOROS_ESTADO)
+    if items_intel:  # lo regional o de herramientas nuevas va al módulo de inteligencia, sin avisar por sí solo
+        try:
+            fx = {"id": "foros", "nombre": "Foros y sitios de filtración (Tor)", "nivel": 4, "region": "global", "idioma": "en"}
+            intel_registrar(fx, [_intel_item(fx, "", t, "", iso(ahora()), s["nombre"], id_base="foro|" + hashlib.sha1(t.encode()).hexdigest(), tipo="incidente_referencia")
+                                 for t, s in items_intel], siembra=False)
+        except Exception as e:
+            print(f"  Foros: inteligencia: {type(e).__name__}: {e}", flush=True)
+    return out
+
+
 _CIBER_FN = {"ransomware_live": ciber_ransomware_live, "telegram": ciber_telegram, "dominios": ciber_dominios,
              "urlhaus": ciber_urlhaus, "threatfox": ciber_threatfox, "infostealers": ciber_infostealers,
              "telegram_sesion": ciber_telegram_sesion, "filtraciones": ciber_filtraciones,
-             "actores_x": ciber_actores_x}
+             "actores_x": ciber_actores_x, "foros": ciber_foros}
 # Primera pasada escalonada tras el arranque (segundos): así las descargas pesadas no coinciden con el arranque ni
 # entre sí (antes todo arrancaba junto y el pico de memoria tumbaba la app en Railway)
 _CIBER_DESFASE = {"telegram": 120, "ransomware_live": 240, "actores_x": 300, "filtraciones": 420, "urlhaus": 600,
-                  "threatfox": 900, "infostealers": 1200, "dominios": 1800, "telegram_sesion": 180}
+                  "threatfox": 900, "infostealers": 1200, "dominios": 1800, "telegram_sesion": 180, "foros": 1500}
 _CIBER_ULTIMA = {}
 _CIBER_ARRANQUE = time.time()
 
@@ -8637,7 +8826,7 @@ def resumen_monitoreo():
                "dominios": "Dominios que imitan a las entidades (crt.sh)", "urlhaus": "URLs maliciosas (URLhaus)",
                "threatfox": "Indicadores maliciosos (ThreatFox)", "infostealers": "Equipos infectados (Hudson Rock)",
                "telegram_sesion": "Telegram con sesión del CSIRT", "filtraciones": "Filtraciones en foros (Ransomlook)",
-               "actores_x": "Actores vigilados en X"}
+               "actores_x": "Actores vigilados en X", "foros": "Foros y sitios de filtración (vía Tor)"}
     fc = {**FUENTES_CIBER, **_cfg_ciber().get("fuentes", {})}
     ciber = [{"fuente": "Cuentas referentes en X", "minutos": _cfg_referentes().get("intervalo_minutos", 10)}] + \
             [{"fuente": nombres.get(k, k), "minutos": v} for k, v in fc.items() if v]
@@ -12269,6 +12458,8 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/api/inteligencia":
             return self._send(intel_api_lista(qs.get("dias", ["7"])[0], qs.get("familia", [""])[0] or None, qs.get("minimo", ["0"])[0],
                                               qs.get("vigilados", [""])[0] == "1"))
+        if u.path == "/api/foros":  # estado de cada sitio leído por Tor: ok, bloqueado, requiere_cuenta o caído (las .onion solo como texto)
+            return self._send({"sitios": list(_FOROS_ESTADO.values()), "tor": FOROS_TOR})
         if u.path == "/api/terceros":
             return self._send(terceros_api())
         if u.path == "/api/inteligencia/tema":

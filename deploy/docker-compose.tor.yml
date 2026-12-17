@@ -1,0 +1,9 @@
+# Servicio nuevo para añadir a /opt/monitor/docker-compose.yml (fase 9, §17). NO está levantado en producción.
+# En el servicio «monitor» no hace falta nada más: lee TOR_SOCKS (por defecto tor:9050) y, sin este contenedor, la fuente «foros» queda inactiva.
+services:
+  tor:
+    build: ./tor            # copiar la carpeta deploy/tor del repositorio junto al compose
+    restart: unless-stopped
+    expose:
+      - '9050'              # solo red interna del compose; sin puertos publicados
+    mem_limit: 64m
