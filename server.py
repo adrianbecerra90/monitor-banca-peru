@@ -7045,7 +7045,11 @@ def revisar_alertas_ciber_existentes(dias=30):
         if not cuenta.startswith("@"):
             continue
         if cuenta in referentes:
-            v, motivo = _habla_de_ciberincidente(f["texto"]), "no menciona un ciberincidente"
+            if not _habla_de_ciberincidente(f["texto"]):
+                v, motivo = False, "no menciona un ciberincidente"
+            else:
+                v, motivo = evaluar_alerta_ciber(f["texto"] or "", True) is not None, \
+                    "no toca al sistema financiero peruano (p.ej. informe de varios países)"
         else:
             v, motivo = filtrar_ciberincidente(f["id"], f["texto"])
         if not v:
