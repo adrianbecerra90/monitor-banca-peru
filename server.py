@@ -5978,7 +5978,7 @@ def eventos_ciber(desde, hasta, banco=None):
         _tabla_ciber(con)
         filas = [dict(r) for r in con.execute(
             "SELECT cuenta, texto, url, entidades, organizacion, sector, capturado FROM alertas_ciber WHERE fecha >= ? "
-            "AND capturado < ? ORDER BY capturado", (iso(desde - timedelta(days=7)), iso(hasta)))]
+            "AND capturado < ? AND COALESCE(valoracion, '') NOT IN ('no_incidente', 'descartada') ORDER BY capturado", (iso(desde - timedelta(days=7)), iso(hasta)))]
         prensa = [dict(r) for r in con.execute(
             "SELECT bancos, texto FROM items WHERE oculto = 0 AND fecha >= ? AND fecha < ? AND categorias LIKE "
             "'%Ciberseguridad%' AND meta LIKE '%\"tipo\": \"noticia\"%'", (iso(desde - timedelta(days=7)), iso(hasta)))]
@@ -6437,6 +6437,7 @@ def _cfg_referentes():
 # Convocatorias laborales y concursos (p. ej. "concurso público para Operador SOC"): no son incidentes
 EMPLEO_CIBER = re.compile(r"\b(concurso publico|convocatoria|oferta laboral|vacantes?|postula\w*|contrata(cion|r) (de )?personal|"
                           r"busca(mos)? (personal|profesionales|analistas?)|puesto de)\b")
+VALIDA_SQL = "COALESCE(valoracion, '') NOT IN ('no_incidente', 'descartada')"
 HECHO_CIBER = re.compile(r"\b(hack\w*|filtr\w*|ransom\w*|ataque|atacad\w*|brecha|expuest\w*|vulnerad\w*|exfiltr\w*|"
                          r"defac\w*|leak|breach|subasta)\b")
 
@@ -6487,8 +6488,13 @@ def evaluar_alerta_ciber(texto, cuenta_peruana=False):
 def _tabla_ciber(con):
     con.execute("""CREATE TABLE IF NOT EXISTS alertas_ciber (id TEXT PRIMARY KEY, cuenta TEXT, texto TEXT, url TEXT,
                    fecha TEXT, entidades TEXT, organizacion TEXT, sector TEXT, capturado TEXT, notificada INTEGER DEFAULT 0)""")
-    if "caso" not in {r[1] for r in con.execute("PRAGMA table_info(alertas_ciber)")}:
-        con.execute("ALTER TABLE alertas_ciber ADD COLUMN caso TEXT")
+    cols = {r[1] for r in con.execute("PRAGMA table_info(alertas_ciber)")}
+    for c in ("caso", "valoracion", "valorado_por", "valorado", "motivo_valoracion"):
+        if c not in cols:
+            con.execute(f"ALTER TABLE alertas_ciber ADD COLUMN {c} TEXT")
+    # publicaciones ya revisadas por las reglas, la IA o el analista (no se vuelven a evaluar cada pasada)
+    con.execute("CREATE TABLE IF NOT EXISTS ciber_revisadas (id TEXT PRIMARY KEY, veredicto INTEGER, motivo TEXT, "
+                "por TEXT, fecha TEXT)")
 
 
 def _leer_cuenta_x(handle):
@@ -6591,7 +6597,7 @@ def _ciber_desde_busqueda(cfg, horas=24):
         if r["id"] in ya or not HECHO_CIBER.search(normalizar(r["texto"] or "")):
             continue
         ev = evaluar_alerta_ciber(r["texto"] or "")
-        if ev and ev["entidades"]:
+        if ev and ev["entidades"] and filtrar_ciberincidente(r["id"], r["texto"])[0]:
             out.append({"id": r["id"], "texto": r["texto"] or "", "url": r["url"] or "", "fecha": r["fecha"],
                         "cuenta": r["autor"] or "X", "busqueda": True, **ev})
     return out
@@ -6846,7 +6852,8 @@ def _avisar_ciber(alertas, cfg):
             _tabla_ciber(con)
             _tabla_casos(con)
             con.execute("UPDATE alertas_ciber SET caso = ? WHERE id = ?", (caso, a["id"]))
-            del_caso = [dict(r) for r in con.execute("SELECT cuenta, texto, sector, entidades, organizacion FROM alertas_ciber WHERE caso = ?", (caso,))]
+            del_caso = [dict(r) for r in con.execute("SELECT cuenta, texto, sector, entidades, organizacion FROM alertas_ciber WHERE caso = ? "
+                                                      "AND COALESCE(valoracion, '') NOT IN ('no_incidente', 'descartada')", (caso,))]
             previo = con.execute("SELECT estado_inc, nivel_max FROM casos WHERE id = ?", (caso,)).fetchone()
         entidades = sorted({e for x in del_caso for e in json.loads(x["entidades"] or "[]")} | set(a["entidades"]))
         nivel_c, estado_c, tipo_c, agrav = evaluar_ciber(del_caso or [a], clase, entidades)
@@ -6874,11 +6881,168 @@ def _avisar_ciber(alertas, cfg):
 
 
 def alertas_ciber(dias=30):
+    """Alertas de los últimos días con su caso y la valoración del analista o del monitor (las descartadas van aparte)."""
     with _db_lock, db() as con:
         _tabla_ciber(con)
-        filas = con.execute("SELECT id, cuenta, texto, url, fecha, entidades, organizacion, sector FROM alertas_ciber "
-                            "WHERE fecha >= ? ORDER BY fecha DESC LIMIT 200", (iso(ahora() - timedelta(days=dias)),)).fetchall()
+        filas = con.execute("SELECT id, cuenta, texto, url, fecha, entidades, organizacion, sector, caso, valoracion, "
+                            "valorado_por, motivo_valoracion FROM alertas_ciber WHERE fecha >= ? ORDER BY fecha DESC LIMIT 300",
+                            (iso(ahora() - timedelta(days=dias)),)).fetchall()
     return [{**dict(r), "entidades": json.loads(r["entidades"] or "[]")} for r in filas]
+
+
+# ---- Filtro de lo que entra como ciberincidente desde la búsqueda general de X (usuarios comunes, medios) y
+# valoración del analista. Dic. 2026: entraban comentarios («hackean el Banco de la Nación, sube el precio…»),
+# bromas y notas de prevención («MEF, SBS y BCRP se unen para blindar…»).
+CIBER_PREVENCION = re.compile(r"\b(para blindar|blindar (el|al|la|los)|se unen|firman un acuerdo|comite de ciberseguridad|consejos?|recomendacion\w*|como (protegerte|evitar|identificar)|"
+                              r"evita\w*|prevenir|prevencion|capacitaci\w*|charla|congreso|foro de|semana de la ciberseguridad|"
+                              r"estrategia nacional|ley de|proyecto de ley|regulaci\w*|norma\w*|alianza|convenio)\b")
+CIBER_EVIDENCIA_FUERTE = re.compile(r"\b(muestra|registros|base de datos|bases de datos|\d+ ?(gb|tb|mb)\b|dump|en venta|"
+                                    r"a la venta|vend\w+|foro|darkweb|dark web|ransomware|cifrad\w*|threat actor|actor de "
+                                    r"amenaza|exfiltr\w*|credenciales|leak site|reivindic\w*|comunicado|confirm\w*|ataque informatico|"
+                                    r"ciberataque|por (un )?ataque|intrusion|acceso no autorizado|secuestro de datos)\b")
+CIBER_IA_PROMPT = (
+    "Eres analista de ciberseguridad del supervisor bancario del Perú. Decide si la publicación REPORTA un ciberincidente "
+    "concreto que afecta a una entidad financiera, de seguros o AFP del Perú (o al supervisor): intrusión, ransomware, "
+    "filtración o venta de datos, acceso no autorizado, desfiguración, caída por ataque, credenciales expuestas. "
+    "NO es incidente: opiniones, bromas o insultos («siempre los hackean»), quejas de un cliente por un fraude o estafa "
+    "individual sin ataque a la entidad, noticias de prevención, regulación, eventos o alianzas, ni menciones de paso. "
+    "Responde solo JSON: {\"incidente\": true|false, \"motivo\": \"máx. 15 palabras\"}.")
+
+
+def _similar(a, b):
+    ta, tb = set(re.findall(r"\w{4,}", normalizar(a or ""))), set(re.findall(r"\w{4,}", normalizar(b or "")))
+    return len(ta & tb) / max(1, len(ta | tb))
+
+
+def _ejemplos_ciber(con, n=10):
+    """Ejemplos valorados por el analista (los más recientes, mitad y mitad) para la IA y para la regla de parecidos."""
+    pos = con.execute("SELECT texto FROM alertas_ciber WHERE valoracion = 'relevante' AND valorado_por != 'monitor' "
+                      "ORDER BY valorado DESC LIMIT ?", (n // 2,)).fetchall()
+    neg = con.execute("SELECT texto FROM alertas_ciber WHERE valoracion = 'no_incidente' AND valorado_por != 'monitor' "
+                      "ORDER BY valorado DESC LIMIT 200").fetchall()
+    return [r[0] for r in pos], [r[0] for r in neg]
+
+
+def _ia_ciberincidente(texto, positivos, negativos):
+    """True/False según la IA (con los ejemplos del analista); None si no hay IA disponible."""
+    msgs = [{"role": "system", "content": CIBER_IA_PROMPT}]
+    for t in positivos[:5]:
+        msgs += [{"role": "user", "content": t[:600]}, {"role": "assistant", "content": '{"incidente": true, "motivo": "valorado por el analista"}'}]
+    for t in negativos[:5]:
+        msgs += [{"role": "user", "content": t[:600]}, {"role": "assistant", "content": '{"incidente": false, "motivo": "valorado por el analista"}'}]
+    msgs.append({"role": "user", "content": (texto or "")[:1500]})
+    for p in _ia_proveedores():
+        if _ia_falta_clave(p):
+            continue
+        for modelo in _ia_modelos(p)[:2]:
+            try:
+                resp = _ia_post(p, "/chat/completions", {"model": modelo, "temperature": 0, "max_tokens": 120, "messages": msgs},
+                                timeout=60)
+                txt = re.sub(r"<think>.*?</think>", "", resp["choices"][0]["message"].get("content") or "", flags=re.S)
+                m = re.search(r"\{.*\}", txt, re.S)
+                if m:
+                    d = json.loads(m.group(0))
+                    return bool(d.get("incidente")), str(d.get("motivo", ""))[:120]
+            except Exception as e:
+                print(f"  IA ciber ({modelo.split('/')[-1]}): {type(e).__name__}", flush=True)
+    return None, ""
+
+
+def filtrar_ciberincidente(id_, texto, con=None):
+    """¿Una publicación de un usuario común o medio (no cuenta referente) reporta un ciberincidente? Reglas, parecido
+    con lo que el analista marcó como «no es incidente» e IA con sus ejemplos. Guarda el veredicto (una sola vez)."""
+    def _decidir(con):
+        r = con.execute("SELECT veredicto, motivo FROM ciber_revisadas WHERE id = ?", (id_,)).fetchone()
+        if r:
+            return bool(r[0]), r[1]
+        t = normalizar(texto or "")
+        positivos, negativos = _ejemplos_ciber(con)
+        if _es_respuesta(texto) and not CIBER_EVIDENCIA_FUERTE.search(t):
+            v, motivo, por = False, "respuesta en una conversación, sin evidencia del incidente", "reglas"
+        elif CIBER_PREVENCION.search(t) and not CIBER_EVIDENCIA_FUERTE.search(t):
+            v, motivo, por = False, "nota de prevención, regulación o evento", "reglas"
+        elif any(_similar(texto, n) >= 0.5 for n in negativos):
+            v, motivo, por = False, "parecida a una que el analista marcó como «no es incidente»", "analista (aprendido)"
+        else:
+            v, motivo = _ia_ciberincidente(texto, positivos, negativos)
+            por = "IA"
+            if v is None:  # sin IA: solo pasa con evidencia concreta
+                v, motivo, por = bool(CIBER_EVIDENCIA_FUERTE.search(t)), "sin IA: según evidencia concreta", "reglas"
+        con.execute("INSERT OR REPLACE INTO ciber_revisadas VALUES (?, ?, ?, ?, ?)", (id_, int(v), motivo, por, iso(ahora())))
+        return v, motivo
+    if con is not None:
+        return _decidir(con)
+    with _db_lock, db() as c:
+        _tabla_ciber(c)
+        return _decidir(c)
+
+
+def valorar_alerta_ciber(id_, valor, usuario):
+    """El analista valora una alerta: relevante, no_incidente (sale del caso y enseña al filtro), repetida (se oculta
+    de la lista) o None (deshacer). Si el caso queda sin alertas válidas, se cierra como falso positivo."""
+    if valor not in ("relevante", "no_incidente", "repetida", None):
+        raise ValueError("Valoración no válida")
+    with _db_lock, db() as con:
+        _tabla_ciber(con)
+        r = con.execute("SELECT caso FROM alertas_ciber WHERE id = ?", (id_,)).fetchone()
+        if not r:
+            raise ValueError("Alerta no encontrada")
+        con.execute("UPDATE alertas_ciber SET valoracion = ?, valorado_por = ?, valorado = ?, motivo_valoracion = ? WHERE id = ?",
+                    (valor, usuario if valor else None, iso(ahora()) if valor else None,
+                     "marcada por el analista" if valor else None, id_))
+        if valor in ("no_incidente", "relevante", None):
+            con.execute("DELETE FROM ciber_revisadas WHERE id = ?", (id_,))
+            if valor:
+                con.execute("INSERT INTO ciber_revisadas VALUES (?, ?, ?, 'analista', ?)",
+                            (id_, int(valor == "relevante"), "valorada por el analista", iso(ahora())))
+        caso = r[0]
+        quedan = con.execute(f"SELECT COUNT(*) FROM alertas_ciber WHERE caso = ? AND {VALIDA_SQL}", (caso,)).fetchone()[0] if caso else 1
+    if caso and not quedan:
+        caso_cerrar(caso, "Falso positivo: el analista marcó sus alertas como «no es incidente»")
+
+
+def valorar_caso_ciber(caso, valor, usuario, notas=None):
+    """Valora todas las alertas de un caso de ciberseguridad a la vez (desde la ficha del caso)."""
+    if valor not in ("relevante", "no_incidente"):
+        raise ValueError("Valoración no válida")
+    with _db_lock, db() as con:
+        _tabla_ciber(con)
+        ids = [r[0] for r in con.execute("SELECT id FROM alertas_ciber WHERE caso = ?", (caso,))]
+    if not ids:
+        raise ValueError("El caso no tiene alertas de ciberseguridad")
+    if notas is not None:
+        caso_gestionar(caso, {"notas": notas}, usuario)
+    for i in ids:
+        valorar_alerta_ciber(i, valor, usuario)
+
+
+def revisar_alertas_ciber_existentes(dias=30):
+    """Pasa por el filtro nuevo las alertas ya guardadas que vinieron de usuarios comunes o medios (no de cuentas
+    referentes ni de fuentes de inteligencia): las que no son incidente quedan «descartada» (reversible)."""
+    referentes = {"@" + str(h).lstrip("@").lower() for h in _cfg_referentes().get("cuentas", [])}
+    with _db_lock, db() as con:
+        _tabla_ciber(con)
+        filas = con.execute("SELECT id, cuenta, texto, caso FROM alertas_ciber WHERE fecha >= ? AND valoracion IS NULL",
+                            (iso(ahora() - timedelta(days=dias)),)).fetchall()
+    descartadas, casos = 0, set()
+    for f in filas:
+        cuenta = (f["cuenta"] or "").lower()
+        if not cuenta.startswith("@") or cuenta in referentes:
+            continue
+        v, motivo = filtrar_ciberincidente(f["id"], f["texto"])
+        if not v:
+            with _db_lock, db() as con:
+                con.execute("UPDATE alertas_ciber SET valoracion = 'descartada', valorado_por = 'monitor', valorado = ?, "
+                            "motivo_valoracion = ? WHERE id = ?", (iso(ahora()), motivo, f["id"]))
+            descartadas += 1
+            if f["caso"]:
+                casos.add(f["caso"])
+    for caso in casos:
+        with _db_lock, db() as con:
+            quedan = con.execute(f"SELECT COUNT(*) FROM alertas_ciber WHERE caso = ? AND {VALIDA_SQL}", (caso,)).fetchone()[0]
+        if not quedan:
+            caso_cerrar(caso, "Falso positivo: sus alertas no eran ciberincidentes (revisión automática)")
+    return descartadas
 
 
 # --------------------------------------------------------------------------
@@ -10956,7 +11120,7 @@ def chat_monitor(pregunta, usuario, filtros=None, historial=None):
         filas = [dict(r) for r in con.execute(sql + " ORDER BY fecha DESC LIMIT 4000", args)]
         _tabla_ciber(con)
         alertas = [dict(r) for r in con.execute("SELECT cuenta, texto, url, fecha, entidades, organizacion, sector FROM alertas_ciber "
-                                                "WHERE fecha >= ? ORDER BY fecha DESC LIMIT 60", (iso(ahora() - timedelta(hours=max(horas, 168))),))]
+                                                "WHERE fecha >= ? AND COALESCE(valoracion, '') NOT IN ('no_incidente', 'descartada') ORDER BY fecha DESC LIMIT 60", (iso(ahora() - timedelta(hours=max(horas, 168))),))]
     if entidades:
         alertas = [a for a in alertas if set(json.loads(a["entidades"] or "[]")) & set(entidades)
                    or any(normalizar(b) in normalizar(a["texto"]) for b in entidades)]
@@ -12121,6 +12285,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(chat_monitor(d.get("pregunta"), self.yo["usuario"], d.get("filtros"), d.get("historial")))
             if self.yo["rol"] != "admin":  # el resto de acciones son solo para administradores
                 return self._send({"error": "Tu cuenta es de solo lectura"}, code=403)
+            if u.path == "/api/ciber/valorar":  # administradores: relevante / no es incidente / repetida / deshacer
+                d = self._json_cuerpo()
+                valorar_alerta_ciber(str(d.get("id", "")), d.get("valor") or None, self.yo["usuario"])
+                return self._send({"ok": True})
+            if u.path == "/api/ciber/valorar-caso":  # administradores: todo el caso es (o no es) un ciberincidente
+                d = self._json_cuerpo(20_000)
+                valorar_caso_ciber(str(d.get("id", "")), d.get("valor"), self.yo["usuario"], d.get("notas"))
+                return self._send({"ok": True})
             if u.path == "/api/caso/unir":  # administradores: dos casos que son el mismo evento
                 d = self._json_cuerpo()
                 caso_unir(str(d.get("origen", "")), str(d.get("destino", "")), self.yo["usuario"])
