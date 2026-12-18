@@ -1236,6 +1236,10 @@ def ejecutar_rutas(fuente, rutas, rango=None):
 
     t0 = time.time()
     resultados = con_limite(activas)
+    if not rango and any(st == "ok" and isinstance(r, list) and r for st, r in resultados):
+        # última vez que una ruta principal (no el respaldo de pago) trajo datos: vigilar_fuentes avisa si pasan 30 min
+        # (con datos: una ruta puede «responder» vacía, como Nitter, sin que se esté leyendo nada)
+        _guardar_marca(f"principal_ok|{fuente}", iso(ahora()))
     if any(st == "ok" for st, _ in resultados):  # los respaldos no se usaron: que se vean «en reserva»
         for n, _ in respaldo:
             st_ = _salud(fuente, n)
@@ -6477,10 +6481,50 @@ FUENTES_CRITICAS = [
 _ARRANQUE = datetime.now(timezone.utc)
 
 
+# Rutas principales de X (RSSHub): se mide si responden, no si traen datos, así que no depende de la hora. 18/12/2026:
+# RSSHub perdió la sesión de X a las 04:41 y el aviso por falta de datos llegó a las 08:00 (el respaldo de pago traía
+# algo y además dio una falsa «recuperada»).
+RUTAS_PRINCIPALES_VIGILADAS = [("X", 30, "búsquedas de quejas, cuentas de los bancos y referentes de ciberseguridad "
+                                          "(solo queda el respaldo de pago, que lee cada vez menos)")]
+
+
+def _principal_ok(fuente):
+    with _db_lock, db() as con:
+        con.execute("CREATE TABLE IF NOT EXISTS marcas (clave TEXT PRIMARY KEY, valor TEXT)")
+        r = con.execute("SELECT valor FROM marcas WHERE clave = ?", (f"principal_ok|{fuente}",)).fetchone()
+    return datetime.fromisoformat(r[0]) if r and r[0] else None
+
+
+def _vigilar_rutas_principales():
+    for fuente, minutos, que in RUTAS_PRINCIPALES_VIGILADAS:
+        ultima, clave = _principal_ok(fuente), f"fuente_caida|{fuente} · rutas principales"
+        with _db_lock, db() as con:
+            caida = con.execute("SELECT valor FROM marcas WHERE clave = ?", (clave,)).fetchone()
+        sin = ahora() - max(ultima or _ARRANQUE, _ARRANQUE)
+        if sin > timedelta(minutes=minutos) and not caida:
+            desde = f"desde las {ultima.astimezone(LIMA):%H:%M}" if ultima else "desde el arranque"
+            enviar_notificacion(f"Fuente caída · {fuente} (vía principal)",
+                                f"Las rutas principales de {fuente} no responden {desde} ({int(sin.total_seconds() // 60)} min).\n"
+                                f"Mientras tanto se pierden: {que}.\nSuele resolverse reiniciando RSSHub en el servidor.",
+                                url=f"{_url_panel()}#estado", tipo="Fuente caída", nivel="Grave", etiquetas="warning")
+            _guardar_marca(clave, iso(ahora()))
+        elif caida and ultima and ultima > datetime.fromisoformat(caida[0]):
+            enviar_notificacion(f"Fuente recuperada · {fuente} (vía principal)",
+                                f"Las rutas principales vuelven a responder (a las {ultima.astimezone(LIMA):%H:%M}).",
+                                url=f"{_url_panel()}#estado", tipo="Fuente caída", nivel="Informativo",
+                                prioridad="low", etiquetas="white_check_mark")
+            with _db_lock, db() as con:
+                con.execute("DELETE FROM marcas WHERE clave = ?", (clave,))
+
+
 def vigilar_fuentes():
     """Avisa una vez cuando una fuente crítica deja de traer datos más allá de su umbral, y otra cuando vuelve."""
     if not _hay_canal_aviso():
         return
+    try:
+        _vigilar_rutas_principales()
+    except Exception as e:
+        print(f"  Vigilancia de rutas principales: {type(e).__name__}: {e}", flush=True)
     noche = ahora().astimezone(LIMA).hour < 8  # de madrugada X y la prensa traen poco; hasta las 08:00 umbral nocturno
     for nombre, sql, dia, de_noche, que in FUENTES_CRITICAS:
         with _db_lock, db() as con:
@@ -6502,7 +6546,9 @@ def vigilar_fuentes():
                                 f"Mientras tanto no se ven: {que}.\nRevisa Estado de fuentes en el panel.",
                                 url=f"{_url_panel()}#estado", tipo="Fuente caída", nivel="Grave", etiquetas="warning")
             _guardar_marca(f"fuente_caida|{nombre}", iso(ahora()))
-        elif caida and ultima and ultima > datetime.fromisoformat(caida[0]):
+        elif caida and ultima and ultima > datetime.fromisoformat(caida[0]) and not (
+                # X solo se da por recuperada si responde su vía principal: los datos del respaldo de pago no bastan
+                nombre.startswith("X") and not ((_principal_ok("X") or ultima - timedelta(days=3650)) > datetime.fromisoformat(caida[0]))):
             enviar_notificacion(f"Fuente recuperada · {nombre}",
                                 f"Vuelve a traer datos (último a las {ultima.astimezone(LIMA):%H:%M}).",
                                 url=f"{_url_panel()}#estado", tipo="Fuente caída", nivel="Informativo",
