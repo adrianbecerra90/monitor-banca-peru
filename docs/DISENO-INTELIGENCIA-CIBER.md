@@ -582,3 +582,17 @@ Decisión de Adrián (16/12/2026): vigilar directamente dónde se venden o publi
 Los avisos inmediatos de inteligencia (§8) quedan apagados (`inteligencia.inmediato = false`): todo va en el resumen de las 12:00.
 
 Ajustes del 17/12/2026 (avisos prospectivos): (a) un incidente **crítico** publicado en la página de estado oficial de un proveedor crítico (ya filtrado por las regiones y servicios que usan las entidades) suena al momento aunque aún no haya quejas (Grave), y vuelve a sonar como «con efecto en entidades» (Crítico) si luego aparecen caídas; los incidentes mayores sin efecto y los que solo trae la prensa siguen en el resumen de las 12:00. (b) Señal temprana de caída por quejas que se aceleran bajo el umbral (ver `_senal_temprana`).
+
+## 19. Relevancia supervisora y Top 10 ATT&CK (19/12/2026)
+
+Cada tema se clasifica por lo que significa para la supervisión del sistema financiero peruano en su conjunto (`intel_relevancia`), con evidencia explícita y sin forzar:
+
+- **Actuar**: nombra a una entidad o proveedor crítico local con un hecho corroborado (también por un caso de ciberseguridad ya corroborado en el monitor); explotación activa (KEV) en tecnología del inventario; campaña corroborada contra el SF en el Perú.
+- **Preparar**: lo anterior sin corroborar; vulnerabilidad crítica en el inventario sin explotación conocida; herramienta que explota tecnología del inventario; ataque corroborado al sector financiero de un país vecino (no cripto).
+- **Vigilar**: explotación activa fuera del inventario; amenazas al sector fuera de la región; vulnerabilidades no críticas del inventario.
+- **Contexto**: ciberseguridad general sin vínculo con el SF peruano; normas de otros reguladores e iniciativas institucionales (categoría «Regulatoria»).
+- **Descartar**: sin señal de ciberseguridad (por título, resumen o fuente CERT/PSIRT).
+
+La relevancia cambia en el tiempo: nueva evidencia la sube; sin novedades baja un escalón (Actuar 10 días, Preparar 21, Vigilar 30). Cada cambio queda en el historial del tema. Cada tema trae «Por qué» y «Acción del supervisor». El resumen diario se ordena y se divide en Actuar / Preparar / Vigilar; Contexto y Descartar no entran.
+
+**Top 10 ATT&CK** (`intel_attack_top`, `/api/inteligencia/attack`): técnicas asignadas por palabras clave (aproximado; de los avisos de vulnerabilidad solo las de entrada) más los códigos que traen las fuentes. Incidencia = temas por semana; relevancia = temas ponderados por su relevancia supervisora (Actuar 5, Preparar 3, Vigilar 2, Contexto 1). Tendencia: últimas 2 semanas frente a las 2 anteriores; puesto frente a la primera mitad del período.

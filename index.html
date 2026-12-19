@@ -316,11 +316,14 @@ body.lector .solo-admin,body.lector #fuentes button,body.lector .hist-card{displ
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px;align-items:center">
         <select id="intel-dias" aria-label="Periodo"><option value="3">3 días</option><option value="7" selected>7 días</option><option value="30">30 días</option></select>
         <select id="intel-fam" aria-label="Familia"><option value="">Todas las familias</option></select>
-        <label><input type="checkbox" id="intel-todos"> incluir bajo el umbral</label>
+        <label><input type="checkbox" id="intel-todos"> mostrar también contexto y descartados</label>
         <label><input type="checkbox" id="intel-vig"> solo vigilados</label>
         <a href="/api/inteligencia/ioc.csv" class="sub">Exportar IOC (CSV)</a></div>
       <div id="intel-lista" class="sub">Cargando…</div></div>
     <div class="card" id="intel-detalle" hidden></div>
+    <div class="card"><h2>Top 10 técnicas ATT&amp;CK <span class="sub" style="font-weight:400">· cómo evolucionan las amenazas, ponderadas por su relevancia para el SF peruano</span>
+      <select id="attack-sem" aria-label="Semanas" style="float:right"><option value="8" selected>8 semanas</option><option value="13">13 semanas</option><option value="26">26 semanas</option></select></h2>
+      <div id="intel-attack" class="sub">Cargando…</div></div>
     <div class="card"><h2>Terceros críticos <span class="sub" style="font-weight:400">· estado oficial, comunicados y prensa; 🟢 sin incidentes · 🟡 degradado · 🔴 caída</span></h2><div id="intel-terc" class="sub"></div></div>
     <div class="card"><h2>Cobertura y fuentes</h2><div id="intel-cob" class="sub"></div></div>
   </div>
@@ -1230,7 +1233,9 @@ async function cargarIntel(){
     const d=await fetch('/api/inteligencia?'+q).then(r=>r.json());
     const sel=$('#intel-fam'),act=sel.value;if(sel.options.length<2)sel.innerHTML='<option value="">Todas las familias</option>'+Object.keys(d.familias||{}).map(f=>`<option value="${esc(f)}">${esc(f.replace(/_/g,' '))} (${d.familias[f]})</option>`).join('');sel.value=act;
     const t=d.temas||[];$('#intel-n').textContent=`· ${t.length} tema${t.length===1?'':'s'} · umbral del resumen ${d.umbral}`;
-    $('#intel-lista').innerHTML=t.length?t.map(x=>`<div style="padding:8px 0;border-top:1px solid var(--line);cursor:pointer" data-t="${esc(x.id)}"><b>${esc(x.simbolo)} ${esc(x.titulo)}</b> <span class="badge">${x.puntaje}</span>${x.vigilado?' 👁':''}${x.valoracion==='relevante'?' 👍':x.valoracion==='irrelevante'?' 👎':''}<br><span class="sub">${esc(x.tipo)} · ${esc(x.accion)} · ${x.n_fuentes} fuente${x.n_fuentes===1?'':'s'} · hace ${hace(x.ultima)}${x.familia.length?' · '+esc(x.familia.join(', ')):''}${x.kev?' · KEV':''}</span></div>`).join(''):'Sin temas con estos filtros.';
+    const RV=d.relevancia||{},cambio=x=>{const h=x.historia||[];if(h.length<2)return'';const a=h[h.length-2],b=h[h.length-1],o=['Actuar','Preparar','Vigilar','Contexto','Descartar'];return ` <span class="badge" title="${esc(b.por)}">${o.indexOf(b.nivel)<o.indexOf(a.nivel)?'↑':'↓'} desde ${esc(a.nivel)} · ${esc(String(b.fecha).slice(8,10)+'/'+String(b.fecha).slice(5,7))}</span>`};
+    let grupo='';$('#intel-lista').innerHTML=t.length?t.map(x=>{const cab=x.relevancia!==grupo?(grupo=x.relevancia,`<h3 style="margin:14px 0 2px">${esc((RV[x.relevancia]||{}).emoji||'')} ${esc(x.relevancia)} <span class="sub" style="font-weight:400">· ${esc((RV[x.relevancia]||{}).desc||'')} (${t.filter(y=>y.relevancia===x.relevancia).length})</span></h3>`):'';
+      return cab+`<div style="padding:8px 0;border-top:1px solid var(--line);cursor:pointer" data-t="${esc(x.id)}"><b>${esc(x.simbolo)} ${esc(x.titulo)}</b>${cambio(x)}${x.vigilado?' 👁':''}${x.valoracion==='relevante'?' 👍':x.valoracion==='irrelevante'?' 👎':''}<br><span class="sub"><b>Por qué:</b> ${esc((x.motivos||[]).join('; '))}${x.accion_supervisor?`<br><b>Acción del supervisor:</b> ${esc(x.accion_supervisor)}`:''}<br>${esc(x.categoria==='Regulatoria'?'referencia regulatoria':x.tipo)} · ${x.n_fuentes} fuente${x.n_fuentes===1?'':'s'} · hace ${hace(x.ultima)}${x.kev?' · KEV':''} · puntaje ${x.puntaje}</span></div>`}).join(''):'Sin temas con estos filtros.';
     document.querySelectorAll('#intel-lista [data-t]').forEach(el=>el.onclick=()=>abrirTemaIntel(el.dataset.t));
     const fa=d.familias||{};$('#intel-cob').innerHTML='Temas por familia en 30 días: '+Object.keys(fa).map(f=>`${fa[f]?'':'<b>'}${esc(f.replace(/_/g,' '))}: ${fa[f]}${fa[f]?'':' (sin novedades: revisar fuentes)</b>'}`).join(' · ')+'<br>'+((d.fuentes||[]).length?`Fuentes: ${d.fuentes.filter(f=>f.ok!==false&&!f.error).length} sin problema, ${d.fuentes.filter(f=>f.error).length} con error`:'')+(d.ia_activa?'':' · IA sin proveedor: se usan reglas');
     try{const tc=await fetch('/api/terceros').then(r=>r.json());const ic={verde:'🟢',amarillo:'🟡',rojo:'🔴'};
@@ -1241,7 +1246,10 @@ async function abrirTemaIntel(id){INTEL_ABIERTO=id;
   c.hidden=false;
   c.innerHTML=`<h2>${esc(x.simbolo)} ${esc(x.titulo)} <span class="badge">${x.puntaje}</span></h2>
    <div class="sub">${esc(x.tipo)} · ${esc(x.region)} · confianza: ${esc(x.confianza)} · primera ${esc(String(x.primera).slice(0,10))}</div>
-   <p><b>Acción sugerida:</b> ${esc(x.accion)}</p>${x.resumen?`<p>${esc(x.resumen)}</p>`:''}${x.por_que?`<p><b>Por qué importa:</b> ${esc(x.por_que)}</p>`:''}
+   <p><b>Relevancia para el SF peruano:</b> ${esc(x.relevancia||'')} — ${esc((x.motivos||[]).join('; '))}</p>
+   ${x.accion_supervisor?`<p><b>Acción del supervisor:</b> ${esc(x.accion_supervisor)}</p>`:''}
+   ${(x.historia||[]).length>1?`<p class="sub"><b>Evolución:</b> ${x.historia.map(h=>`${esc(String(h.fecha).slice(8,10)+'/'+String(h.fecha).slice(5,7))} ${esc(h.nivel)}`).join(' → ')}</p>`:''}
+   <p class="sub">Acción sugerida (reglas anteriores): ${esc(x.accion)}</p>${x.resumen?`<p>${esc(x.resumen)}</p>`:''}${x.por_que?`<p><b>Por qué importa:</b> ${esc(x.por_que)}</p>`:''}
    ${x.inventario.length?`<p><b>Productos del inventario afectados:</b> ${esc(x.inventario.join(', '))}</p>`:''}
    <p><b>Qué revisar</b></p><ul>${x.que_hacer.map(q=>`<li>${esc(q)}</li>`).join('')}</ul>
    ${(x.tecnicas_detalle||[]).length?`<p><b>Técnicas ATT&amp;CK:</b> ${x.tecnicas_detalle.map(t=>`<a href="${esc(t.url)}" target="_blank" rel="noopener">${esc(t.id)} ${esc(t.nombre)}</a>`).join(' · ')}</p>`:''}
@@ -1256,13 +1264,22 @@ async function abrirTemaIntel(id){INTEL_ABIERTO=id;
   $('#intel-guardar-notas').onclick=()=>env('/api/inteligencia/editar',{id,campo:'notas',valor:$('#intel-notas').value});
   c.scrollIntoView({behavior:'smooth',block:'nearest'})}
 ['#intel-dias','#intel-fam','#intel-todos','#intel-vig'].forEach(i=>$(i).onchange=cargarIntel);
+function chispa(v,color){const w=110,h=26,m=Math.max(1,...v),n=v.length,px=i=>(n<2?w/2:i*(w-4)/(n-1)+2),py=y=>h-3-(y/m)*(h-6);
+  return `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" role="img" aria-label="${esc(v.join(', '))}"><polyline fill="none" stroke="${color}" stroke-width="2" stroke-linejoin="round" points="${v.map((y,i)=>px(i)+','+py(y)).join(' ')}"/>${v.map((y,i)=>`<circle cx="${px(i)}" cy="${py(y)}" r="${i===n-1?3:1.5}" fill="${color}"><title>semana ${i+1}: ${y}</title></circle>`).join('')}</svg>`}
+async function cargarAttack(){try{const d=await fetch('/api/inteligencia/attack?semanas='+$('#attack-sem').value).then(r=>r.json());const T=d.top||[];
+  const flecha={sube:'↑ sube',baja:'↓ baja',estable:'→ estable',nueva:'● nueva'},puesto=x=>x.puesto_antes?(x.puesto_antes>x.puesto?`↑${x.puesto_antes-x.puesto}`:x.puesto_antes<x.puesto?`↓${x.puesto-x.puesto_antes}`:'='):'nuevo';
+  const aviso=d.semanas_con_datos&&d.semanas_con_datos<4?`<p class="sub">⚠️ El módulo tiene datos desde el ${esc(String(d.datos_desde||'').slice(8,10)+'/'+String(d.datos_desde||'').slice(5,7))} (${d.semanas_con_datos} semana${d.semanas_con_datos===1?'':'s'}): las tendencias se vuelven confiables desde unas 4 semanas.</p>`:'';
+  $('#intel-attack').innerHTML=T.length?aviso+`<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse"><thead><tr class="sub" style="text-align:left"><th>#</th><th>Técnica</th><th>Táctica</th><th>Incidencia semanal (temas)</th><th>Relevancia (4 sem.)</th><th>Tendencia</th><th>Puesto</th></tr></thead><tbody>${T.map(x=>`<tr style="border-top:1px solid var(--line)"><td>${x.puesto}</td><td><a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.id)}</a> ${esc(x.nombre)}<br><span class="sub">${x.ejemplos.map(e=>`<a href="#" data-t="${esc(e.id)}">${esc(e.titulo.slice(0,70))}</a>`).join(' · ')}</span></td><td class="sub">${esc(x.tactica)}</td><td>${chispa(x.incidencia,'var(--accent, #2a6fdb)')} <span class="sub">${x.incidencia[x.incidencia.length-1]} esta semana</span></td><td>${x.relevancia.slice(-4).reduce((a,b)=>a+b,0)}</td><td>${esc(flecha[x.tendencia]||x.tendencia)}</td><td>${esc(puesto(x))}</td></tr>`).join('')}</tbody></table></div><p class="sub">${esc(d.metodo)} Semanas desde ${esc(d.etiquetas[0])}.</p>`:'Sin datos suficientes todavía.';
+  document.querySelectorAll('#intel-attack [data-t]').forEach(a=>a.onclick=e=>{e.preventDefault();abrirTemaIntel(a.dataset.t)});
+}catch(e){$('#intel-attack').textContent='No se pudo cargar: '+e}}
+$('#attack-sem').onchange=cargarAttack;
 let VISTA='monitoreo';
 function abrirVista(v,guardar=true){if(!['monitoreo','ciber','inteligencia','analisis','fen','casos','sistema'].includes(v))v='monitoreo';VISTA=v;document.body.dataset.vista=v;
   document.querySelectorAll('.vistas [role=tab]').forEach(b=>b.setAttribute('aria-selected',b.dataset.vista===v?'true':'false'));
   if(guardar){try{localStorage.setItem('monitor.vista',v)}catch(e){}history.replaceState(null,'',v==='monitoreo'?location.pathname:'#'+v)}
   if(v==='ciber'&&typeof marcarCiberVisto==='function')marcarCiberVisto();
   if(v==='fen')abrirFen();
-  if(v==='inteligencia')cargarIntel();
+  if(v==='inteligencia'){cargarIntel();cargarAttack()}
   if(v==='monitoreo'||v==='analisis')setTimeout(()=>window.dispatchEvent(new Event('resize')),0)}
 document.querySelectorAll('.vistas [role=tab]').forEach(b=>b.onclick=()=>{abrirVista(b.dataset.vista);window.scrollTo({top:0})});
 $('#fm-detalle').onclick=e=>{e.preventDefault();abrirVista('sistema')};
