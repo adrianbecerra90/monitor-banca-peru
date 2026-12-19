@@ -7051,6 +7051,36 @@ def _nivel_ciber(a):
     return evaluar_ciber([a], clase, a.get("entidades") or [])[0]
 
 
+def _antecedentes_ciber(entidades, caso, dias=180):
+    """Historia previa de ciberseguridad de las entidades (casos, alertas y publicaciones de los últimos `dias`, de hace más
+    de 2 días y fuera de este caso): texto corto «Antecedentes: …» o "". Pedido del analista (19/12/2026): todo hallazgo
+    se fecha y se compara con el histórico antes de darlo por nuevo."""
+    if not entidades:
+        return ""
+    desde, hasta = iso(ahora() - timedelta(days=dias)), iso(ahora() - timedelta(days=2))
+    partes = []
+    with _db_lock, db() as con:
+        _tabla_casos(con)
+        for e in entidades[:3]:
+            cs = con.execute("SELECT id, apertura, estado_inc FROM casos WHERE entidad LIKE ? AND tema LIKE 'Ciberseguridad%' "
+                             "AND id != ? AND apertura BETWEEN ? AND ? ORDER BY apertura", (f"%{e}%", caso or "", desde, hasta)).fetchall()
+            it = con.execute("SELECT MIN(fecha), COUNT(*), GROUP_CONCAT(DISTINCT fuente) FROM items WHERE oculto = 0 AND bancos LIKE ? "
+                             "AND categorias LIKE '%Ciberseguridad%' AND fecha BETWEEN ? AND ?", (f'%"{e}"%', desde, hasta)).fetchone()
+            al = con.execute("SELECT MIN(fecha), COUNT(*) FROM alertas_ciber WHERE entidades LIKE ? AND COALESCE(caso, '') != ? "
+                             "AND fecha BETWEEN ? AND ?", (f'%"{e}"%', caso or "", desde, hasta)).fetchone()
+            primeras = [f for f in (it[0], al[0], cs[0][1] if cs else None) if f]
+            if not primeras:
+                continue
+            n = (it[1] or 0) + (al[1] or 0)
+            txt = f"{e}: {n} menciones de ciberseguridad desde el {datetime.fromisoformat(min(primeras)).astimezone(LIMA):%d/%m/%Y}"
+            if it[2]:
+                txt += f" ({it[2].replace(',', ', ')})"
+            if cs:
+                txt += "; casos previos: " + ", ".join(f"{c[0]} del {datetime.fromisoformat(c[1]).astimezone(LIMA):%d/%m}" for c in cs[-2:])
+            partes.append(txt)
+    return ("Antecedentes (verificar si es el mismo incidente): " + "; ".join(partes) + ".") if partes else ""
+
+
 def _avisar_ciber(alertas, cfg):
     if not cfg.get("notificar", True) or not _hay_canal_aviso():
         return
@@ -7097,10 +7127,16 @@ def _avisar_ciber(alertas, cfg):
             continue
         cambio = f"{antes_estado} → {estado_c}" if antes_estado and avanza else estado_c
         try:
+            antecedentes = _antecedentes_ciber(entidades, caso)
+        except Exception as e:
+            antecedentes = ""
+            print(f"  Antecedentes de ciberseguridad: {type(e).__name__}: {e}", flush=True)
+        try:
             enviar_notificacion(f"{estado_c} · Ciberseguridad: {quien}"[:120],
                                 f"Estado: {cambio} · Nivel: {nivel_c}.\nTipo: {tipo_c}"
                                 f"{' · agravantes: ' + ', '.join(agrav) if agrav else ''} · {len({x['cuenta'] for x in del_caso})} "
-                                f"fuente(s) en el caso · última: {a['cuenta']}\n{resumen}",
+                                f"fuente(s) en el caso · última: {a['cuenta']}\n{resumen}"
+                                f"{chr(10) + antecedentes if antecedentes else ''}",
                                 etiquetas="shield", url=a["url"] or None, tipo="Ciberseguridad", nivel=nivel_c, caso=caso,
                                 huella={"tipo": "ciber", "estado": estado_c})
         except Exception as e:
