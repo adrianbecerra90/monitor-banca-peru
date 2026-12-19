@@ -14743,9 +14743,9 @@ def intel_resumen_texto(ref=None, con=None):
                 cve = re.search(r"CVE-\d{4}-\d+", t["titulo"] or "")
                 por_prod.setdefault(prod, []).append(cve.group(0) if cve else (t["titulo"] or "")[:40])
             det = "; ".join(f"{k} ({', '.join(v[:3])}{'…' if len(v) > 3 else ''})" for k, v in list(por_prod.items())[:6])
-            linea_kev = (f"🔴 ✔ Explotadas (KEV) en tecnología usada en el SF peruano: {len(kev_inv)} — {det}"
-                         f"{' y otros' if len(por_prod) > 6 else ''}. → Pedir a las entidades que usan esos productos que "
-                         f"confirmen parche o mitigación.")
+            linea_kev = (f"🔴 Están atacando {len(kev_inv)} fallas en tecnología que usan entidades peruanas: "
+                         f"{', '.join(list(por_prod)[:6])}{' y otras' if len(por_prod) > 6 else ''}. → Pedir a las entidades "
+                         f"que las usan que confirmen que ya las corrigieron. (Detalle: {det})")
         else:
             linea_kev = None
         vigilar = []
@@ -14757,8 +14757,8 @@ def intel_resumen_texto(ref=None, con=None):
             titulo = t["titulo_es"] or t["titulo"]
             frase = f"Actualización: {cambio}. " if cambio else ""
             cuerpo = frase + _intel_frase(t, con=c)
-            linea = (f"{RELEVANCIA_EMOJI[rel['nivel']]} {CONFIANZA_SIMBOLO.get(t['confianza'], '△')} {titulo[:90]} — {cuerpo}"
-                     f" Por qué: {rel['motivos'][0]}." + (f" → {rel['accion']}" if rel["accion"] else ""))
+            linea = (f"{RELEVANCIA_EMOJI[rel['nivel']]} {titulo[:90]} — {frase}{rel['sencillo']}"
+                     + (f" → {rel['que_hacer_sencillo']}" if rel["que_hacer_sencillo"] else ""))
             {"Actuar": actuar, "Preparar": anticipar}.get(rel["nivel"], vigilar).append(linea)
         if linea_kev:  # la línea KEV va después de lo crítico y antes de lo grave
             i = sum(1 for x in actuar if x.startswith(NIVEL_EMOJI["Crítico"]))
@@ -15225,17 +15225,22 @@ def intel_relevancia(con, t, ref=None):
     regula = (bool(_REL_REGULA.search(titulos)) or institucional) and t["tipo"] in ("otro", "aviso_autoridad") and not (kev or explotada)
     tipo = t["tipo"] or "otro"
     motivos, accion, nivel, categoria = [], "", "Contexto", "Amenaza"
+    clave = "general"
 
     if t["valoracion"] == "irrelevante":
-        return {"nivel": "Descartar", "motivos": ["marcado como no relevante por el analista"], "accion": "", "categoria": "—"}
+        return {"nivel": "Descartar", "motivos": ["marcado como no relevante por el analista"], "accion": "", "categoria": "—",
+                "sencillo": "Marcado como no relevante.", "que_hacer_sencillo": ""}
     if not ciber and not inventario and not (regula and sector):
+        clave = "descarte"
         nivel, motivos = "Descartar", ["sin señal de ciberseguridad en el título ni en la fuente"]
     elif regula and (sector or peru) and not hecho:
+        clave = "regulatoria"
         nivel, categoria = "Contexto", "Regulatoria"
         motivos = (["iniciativa institucional o acuerdo sobre ciberseguridad del sistema financiero peruano"] if peru else
                    ["norma o consulta de otro regulador" + (" de un país vecino" if vecino else "") + " sobre ciberseguridad del sector"])
         accion = "Referencia para la normativa y la supervisión propias (comparar enfoque y plazos)."
     elif (ents or terc) and ciber and hecho and tipo != "vulnerabilidad":
+        clave = "entidad"
         quien = ", ".join((ents + terc)[:4])
         nivel = "Actuar" if corroborado else "Preparar"
         motivos = [f"nombra a {quien} (SF peruano o proveedor crítico local)",
@@ -15246,17 +15251,20 @@ def intel_relevancia(con, t, ref=None):
                   "evaluar contagio a otras entidades por proveedores comunes." if corroborado else
                   f"Verificar con {quien} antes de escalar; sube a Actuar si se confirma.")
     elif inventario and (kev or (explotada and tipo in ("vulnerabilidad", "aviso_autoridad"))):
+        clave = "vuln_explotada"
         nivel = "Actuar"
         motivos = [f"explotación activa{' (CISA KEV)' if kev else ''} en tecnología usada en el SF peruano: {', '.join(inventario[:3])}"]
         accion = (f"Pedir a las entidades que usan {', '.join(inventario[:3])} que confirmen exposición y aplicación del parche o "
                   "mitigación, priorizando las de importancia sistémica y los proveedores críticos.")
     elif peru and sector and ciber and tipo in ("campana", "herramienta", "incidente_referencia", "aviso_autoridad", "otro"):
+        clave = "campana_pe"
         nivel = "Actuar" if corroborado else "Preparar"
         motivos = ["amenaza o campaña dirigida al sector financiero en el Perú",
                    "corroborada" if corroborado else "aún sin corroborar"]
         accion = ("Alertar a las entidades para reforzar monitoreo de fraude y canales, y la comunicación a clientes; "
                   "pedir que reporten casos." if corroborado else "Verificar la fuente; sube a Actuar si se corrobora.")
     elif inventario and (critica or explotada):
+        clave = "vuln_critica"
         nivel = "Preparar"
         motivos = [(f"herramienta o campaña que explota tecnología usada en el SF peruano: {', '.join(inventario[:3])}" if explotada else
                     f"vulnerabilidad crítica (sin explotación conocida aún) en tecnología usada en el SF peruano: {', '.join(inventario[:3])}")]
@@ -15264,27 +15272,60 @@ def intel_relevancia(con, t, ref=None):
                   "víctimas en la región." if explotada else
                   "Verificar en la supervisión el plan de parche de las entidades que la usan; sube a Actuar si aparece explotación.")
     elif vecino and sector and ciber and tipo in ("incidente_referencia", "campana", "herramienta", "aviso_autoridad"):
+        clave = "vecino"
         nivel = "Preparar" if corroborado and not solo_cripto else "Vigilar"
         motivos = ["ataque o campaña contra el sector financiero de un país vecino (riesgo de contagio regional)",
                    "corroborado" if corroborado else "aún sin corroborar"]
         accion = ("Evaluar si las técnicas y actores aplican a entidades locales y compartir indicadores (IOC) si los hay."
                   if corroborado else "Seguir su evolución; sube a Preparar si se corrobora o aparece en el Perú.")
     elif kev or explotada:
+        clave = "explotada_fuera"
         nivel = "Vigilar"
         motivos = ["explotación activa en una tecnología que no figura en el inventario del SF peruano"]
         accion = "Confirmar si la tecnología se usa en el sistema (el inventario puede estar incompleto); si se usa, sube a Actuar."
     elif sector and ciber and tipo in ("incidente_referencia", "campana", "herramienta", "aviso_autoridad"):
+        clave = "sector_global"
         nivel = "Vigilar"
         motivos = ["amenaza al sector financiero fuera de la región"]
         accion = "Seguir su evolución; sube si aparece en la región o en el Perú."
     elif inventario:
+        clave = "vuln_menor"
         nivel = "Vigilar"
         motivos = [f"vulnerabilidad no crítica en tecnología usada en el SF peruano: {', '.join(inventario[:3])}"]
         accion = "Sin acción inmediata; se revisa en la supervisión ordinaria."
     else:
+        clave = "general"
         nivel = "Contexto"
         motivos = ["ciberseguridad general sin vínculo con el SF peruano"]
         accion = "Solo conocimiento."
+    # versión en lenguaje sencillo (lo técnico queda en el detalle): qué pasa y qué hacer, en una frase cada uno
+    prod = ", ".join(inventario[:2]) if inventario else ""
+    quien_s = ", ".join((ents + terc)[:3])
+    sencillo, que_hacer_s = {
+        "descarte": ("No tiene que ver con ciberseguridad ni con el sistema financiero.", ""),
+        "regulatoria": ("Novedad de normas o acuerdos sobre ciberseguridad del sector financiero.", "Tomarlo como referencia."),
+        "entidad": (f"Se reporta un ataque o incidente que involucra a {quien_s}.",
+                    f"Confirmar con {quien_s} qué pasó y si afecta a clientes." if corroborado else
+                    f"Verificar con {quien_s}; todavía no está confirmado."),
+        "vuln_explotada": ((f"Están atacando fallas en {prod}, tecnologías que usan entidades del sistema peruano." if len(inventario) > 1 else
+                            f"Están atacando una falla de {prod}, tecnología que usan entidades del sistema peruano."),
+                           f"Pedir a las entidades que usan {prod} que confirmen que ya {'las' if len(inventario) > 1 else 'la'} corrigieron."),
+        "campana_pe": ("Hay una campaña de ataques o fraude dirigida a la banca o a sus clientes en el Perú.",
+                       "Alertar a las entidades para que refuercen controles y avisen a sus clientes." if corroborado else
+                       "Verificar la fuente; todavía no está confirmado."),
+        "vuln_critica": ((f"Hay una herramienta de ataque que aprovecha {prod}, tecnología que usan entidades peruanas." if explotada else
+                          (f"Aparecieron fallas graves en {prod}, tecnologías que usan entidades peruanas; aún no se ve que las ataquen."
+                           if len(inventario) > 1 else
+                           f"Apareció una falla grave en {prod}, tecnología que usan entidades peruanas; aún no se ve que la ataquen.")),
+                         "Revisar que las entidades tengan el parche o un plan para aplicarlo."),
+        "vecino": ("Atacaron al sector financiero de un país vecino; podría replicarse aquí.",
+                   "Ver si lo mismo podría pasar en entidades locales." if corroborado else "Seguir la noticia; aún sin confirmar."),
+        "explotada_fuera": ("Están atacando una tecnología que no figura entre las que usan las entidades peruanas.",
+                            "Confirmar si alguna entidad la usa."),
+        "sector_global": ("Ataque o amenaza contra bancos fuera de la región.", "Seguir su evolución."),
+        "vuln_menor": (f"Falla menor en {prod}, tecnología que usan entidades peruanas.", "Sin acción inmediata."),
+        "general": ("Noticia general de ciberseguridad, sin relación directa con el sistema financiero peruano.", "Solo para conocimiento."),
+    }[clave]
     # sin novedades, baja un escalón cada cierto tiempo (la relevancia cambia en el tiempo)
     if nivel in ("Actuar", "Preparar", "Vigilar") and t["ultima"]:
         dias = (ref - datetime.fromisoformat(t["ultima"])).days
@@ -15298,7 +15339,8 @@ def intel_relevancia(con, t, ref=None):
     if t["valoracion"] == "relevante" and RELEVANCIA.index(nivel) > RELEVANCIA.index("Vigilar"):
         nivel = "Vigilar"
         motivos.append("marcado como relevante por el analista")
-    return {"nivel": nivel, "motivos": motivos, "accion": accion, "categoria": categoria}
+    return {"nivel": nivel, "motivos": motivos, "accion": accion, "categoria": categoria, "sencillo": sencillo,
+            "que_hacer_sencillo": que_hacer_s}
 
 
 def _intel_relevancia_con_historia(con, t, ref=None):
@@ -15360,6 +15402,31 @@ def _attack_tactica(crudo):
     except ValueError:
         lista = []
     return ", ".join(dict.fromkeys(ATTACK_TACTICAS_ES.get(str(x).strip(), str(x).strip()) for x in lista if str(x).strip()))
+ATTACK_SENCILLO = {
+    "T1566": ("Correos y mensajes engañosos", "Mensajes que imitan al banco para robar claves o instalar programas."),
+    "T1566.004": ("Llamadas engañosas", "Llamadas que se hacen pasar por el banco para sacar datos o claves."),
+    "T1190": ("Ataques a sistemas expuestos a internet", "Aprovechan fallas en equipos o sistemas visibles desde internet para entrar."),
+    "T1133": ("Entrada por accesos remotos", "Entran por la VPN o el escritorio remoto con fallas o claves robadas."),
+    "T1078": ("Uso de claves robadas", "Entran con usuarios y contraseñas legítimos que fueron robados."),
+    "T1078.004": ("Uso de cuentas en la nube robadas", "Entran a servicios en la nube con cuentas legítimas robadas."),
+    "T1110": ("Prueba masiva de contraseñas", "Prueban miles de contraseñas hasta acertar."),
+    "T1555": ("Programas que roban contraseñas", "Programas espía que copian las claves guardadas en el equipo."),
+    "T1539": ("Robo de sesiones abiertas", "Roban la sesión ya iniciada para entrar sin clave."),
+    "T1621": ("Saturar con pedidos de aprobación", "Mandan muchas solicitudes de aprobación hasta que la víctima acepta una."),
+    "T1195": ("Ataques a través de proveedores", "Atacan a un proveedor para llegar a sus clientes, como los bancos."),
+    "T1189": ("Anuncios y páginas trampa", "Páginas o anuncios que infectan al visitante."),
+    "T1176": ("Extensiones del navegador maliciosas", "Complementos del navegador que roban datos o claves."),
+    "T1219": ("Control remoto del equipo", "Usan programas de control remoto para manejar el equipo de la víctima."),
+    "T1505.003": ("Puertas traseras en servidores web", "Dejan un acceso oculto en un servidor para volver a entrar."),
+    "T1059": ("Ejecutar órdenes en el sistema atacado", "Una vez dentro, ejecutan comandos para tomar el control."),
+    "T1486": ("Secuestro de datos (ransomware)", "Cifran la información y piden rescate."),
+    "T1041": ("Robo y filtración de datos", "Sacan información y la publican o venden."),
+    "T1498": ("Saturar servicios para tumbarlos (DDoS)", "Inundan un servicio de tráfico hasta dejarlo fuera de línea."),
+    "T1499": ("Saturar equipos para tumbarlos", "Provocan caídas de un sistema o servicio."),
+    "T1657": ("Fraude y robo de dinero", "El objetivo final: transferencias fraudulentas y estafas."),
+    "T1656": ("Suplantación de identidad", "Se hacen pasar por el banco, un ejecutivo o un funcionario."),
+    "T1417": ("Troyanos bancarios en el celular", "Apps maliciosas que capturan las claves de la banca móvil."),
+}
 _ATTACK_CACHE = {"t": 0, "semanas": None, "datos": None}
 # un aviso de vulnerabilidad describe impactos posibles, no ataques vistos: de él solo se toman las técnicas de entrada
 _ATTACK_DE_VULN = {"T1190", "T1133", "T1059", "T1505.003", "T1486"}
@@ -15419,7 +15486,10 @@ def intel_attack_top(semanas=8, n=10):
                      "baja" if ult2 < prev2 * 0.75 and prev2 - ult2 >= 3 else "estable")
         ej = sorted(ejemplos[tid].items(), key=lambda x: -x[1])[:3]
         cat = catalogo.get(tid) or (None, None, None)
+        simple = ATTACK_SENCILLO.get(tid) or ATTACK_SENCILLO.get(tid.split(".")[0]) or (None, "")
         filas.append({"id": tid, "nombre": nombres.get(tid, (ATTACK_NOMBRES_ES.get(tid) or cat[0] or tid, ""))[0],
+                      "sencillo": simple[0] or nombres.get(tid, (ATTACK_NOMBRES_ES.get(tid) or cat[0] or tid, ""))[0],
+                      "explicacion": simple[1],
                       "tactica": nombres.get(tid, ("", ""))[1] or _attack_tactica(cat[2]),
                       "url": cat[1] or f"https://attack.mitre.org/techniques/{tid.replace('.', '/')}/",
                       "incidencia": [len(x) for x in inc[tid]], "relevancia": rel[tid], "puesto": actual[tid],
@@ -15461,7 +15531,7 @@ def intel_api_lista(dias=7, familia=None, minimo=0, solo_vigilados=False):
             d = _intel_tema_json(t)
             r = _intel_relevancia_con_historia(con, t)
             d.update(relevancia=r["nivel"], motivos=r["motivos"], accion_supervisor=r["accion"], categoria=r["categoria"],
-                     historia=r["historia"])
+                     historia=r["historia"], sencillo=r["sencillo"], que_hacer_sencillo=r["que_hacer_sencillo"])
             out.append(d)
         # orden del supervisor: relevancia, luego lo más reciente y el puntaje; «minimo» > 0 oculta Contexto y Descartar
         out.sort(key=lambda d: (RELEVANCIA.index(d["relevancia"]), -(d["puntaje"] or 0)))
@@ -15499,7 +15569,7 @@ def intel_api_tema(tid):
         d["tecnicas_detalle"] = tecnicas
         r = _intel_relevancia_con_historia(con, t)
         d.update(relevancia=r["nivel"], motivos=r["motivos"], accion_supervisor=r["accion"], categoria=r["categoria"],
-                 historia=r["historia"])
+                 historia=r["historia"], sencillo=r["sencillo"], que_hacer_sencillo=r["que_hacer_sencillo"])
         return d
 
 
