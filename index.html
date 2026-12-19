@@ -311,6 +311,9 @@ body.lector .solo-admin,body.lector #fuentes button,body.lector .hist-card{displ
   </div>
 
   <div data-vistas="inteligencia" id="sec-intel">
+    <div class="card"><h2>Top 10 técnicas ATT&amp;CK <span class="sub" style="font-weight:400">· cómo evolucionan las amenazas, ponderadas por su relevancia para el SF peruano</span>
+      <select id="attack-sem" aria-label="Semanas" style="float:right"><option value="8" selected>8 semanas</option><option value="13">13 semanas</option><option value="26">26 semanas</option></select></h2>
+      <div id="intel-attack" class="sub">Cargando…</div></div>
     <div class="card"><h2>🔎 Inteligencia de ciberseguridad <span class="sub" id="intel-n" style="font-weight:400"></span></h2>
       <div class="sub" style="margin-bottom:8px">Temas de los últimos días ordenados por relevancia para el sistema financiero peruano. ✔ fuente oficial · ◆ investigación · ○ prensa · △ sin corroborar. La acción es una sugerencia para el analista.</div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px;align-items:center">
@@ -321,9 +324,6 @@ body.lector .solo-admin,body.lector #fuentes button,body.lector .hist-card{displ
         <a href="/api/inteligencia/ioc.csv" class="sub">Exportar IOC (CSV)</a></div>
       <div id="intel-lista" class="sub">Cargando…</div></div>
     <div class="card" id="intel-detalle" hidden></div>
-    <div class="card"><h2>Top 10 técnicas ATT&amp;CK <span class="sub" style="font-weight:400">· cómo evolucionan las amenazas, ponderadas por su relevancia para el SF peruano</span>
-      <select id="attack-sem" aria-label="Semanas" style="float:right"><option value="8" selected>8 semanas</option><option value="13">13 semanas</option><option value="26">26 semanas</option></select></h2>
-      <div id="intel-attack" class="sub">Cargando…</div></div>
     <div class="card"><h2>Terceros críticos <span class="sub" style="font-weight:400">· estado oficial, comunicados y prensa; 🟢 sin incidentes · 🟡 degradado · 🔴 caída</span></h2><div id="intel-terc" class="sub"></div></div>
     <div class="card"><h2>Cobertura y fuentes</h2><div id="intel-cob" class="sub"></div></div>
   </div>
