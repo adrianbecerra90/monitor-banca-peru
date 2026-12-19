@@ -4121,7 +4121,7 @@ def _latido(ok=True):
 
 
 def enviar_notificacion(titulo, mensaje, prioridad="high", etiquetas="rotating_light", url=None, tipo=None, nivel=None,
-                        caso=None, huella=None):
+                        caso=None, huella=None, captura=None):
     """Envía el aviso al celular (ntfy); falla si no llegó.
     tipo y nivel se muestran como etiquetas (p. ej. «Ciberseguridad · 🔴 Crítico»), sin los asteriscos del Markdown,
     que ntfy no interpreta."""
@@ -4142,7 +4142,10 @@ def enviar_notificacion(titulo, mensaje, prioridad="high", etiquetas="rotating_l
         print(f"[{datetime.now():%H:%M:%S}] Aviso silenciado por regla del analista: {titulo}", flush=True)
         return
     pie = f"\n\nMás información: {_url_panel()}"  # pie fijo en todos los avisos
-    mensaje = f"{mensaje.rstrip()}{pie}"
+    # captura pública (p. ej. la de ransomware.live del listado): enlace en el texto (llega también por correo) y, en el
+    # celular, imagen adjunta por URL (ntfy la muestra; solo https y ASCII, como pide la cabecera)
+    captura = captura if captura and re.fullmatch(r"https://[\x21-\x7e]{8,400}", captura) else None
+    mensaje = f"{mensaje.rstrip()}{chr(10) + 'Captura: ' + captura if captura else ''}{pie}"
     if nivel in NIVELES:
         prioridad = NIVELES[nivel][1] if prioridad in ("high", "default") else prioridad
     etiqueta_txt = " · ".join(x for x in (f"🏷️ {tipo}" if tipo else "", f"{NIVELES[nivel][0]} {nivel}" if nivel in NIVELES else "") if x)
@@ -4158,6 +4161,8 @@ def enviar_notificacion(titulo, mensaje, prioridad="high", etiquetas="rotating_l
              "Tags": etiquetas, "Content-Type": "text/plain; charset=utf-8"}
         if url:
             h["Click"] = url
+        if captura:
+            h["Attach"] = captura
         if tipo not in TIPOS_SIN_VALORAR:  # valorar desde el celular con un toque (alimenta el aprendizaje)
             base = _url_panel() + "api/aviso/valorar"
             h["Actions"] = "; ".join(
@@ -7126,6 +7131,14 @@ def _avisar_ciber(alertas, cfg):
             print(f"[{datetime.now():%H:%M:%S}] Ciberseguridad: alerta sumada a {caso} sin cambio de estado ni nivel", flush=True)
             continue
         cambio = f"{antes_estado} → {estado_c}" if antes_estado and avanza else estado_c
+        if not a.get("captura") and (a.get("cuenta") == "ransomware.live" or str(a.get("cuenta", "")).startswith("Foro ")):
+            # la lista por país de ransomware.live no trae la captura: se busca la víctima solo al momento de avisar
+            try:
+                v = _rlive_victima(a.get("organizacion") or a["texto"], a.get("entidades"))
+                if v and v[4]:
+                    a["captura"] = v[4]
+            except Exception:
+                pass
         try:
             antecedentes = _antecedentes_ciber(entidades, caso)
         except Exception as e:
@@ -7138,7 +7151,7 @@ def _avisar_ciber(alertas, cfg):
                                 f"fuente(s) en el caso · última: {a['cuenta']}\n{resumen}"
                                 f"{chr(10) + antecedentes if antecedentes else ''}",
                                 etiquetas="shield", url=a["url"] or None, tipo="Ciberseguridad", nivel=nivel_c, caso=caso,
-                                huella={"tipo": "ciber", "estado": estado_c})
+                                huella={"tipo": "ciber", "estado": estado_c}, captura=a.get("captura"))
         except Exception as e:
             print(f"  Notificación de ciberseguridad fallida ({type(e).__name__}: {e})", flush=True)
 
@@ -7992,7 +8005,8 @@ def _rlive_victima(texto, entidades):
         dom, ataque = v.get("domain") or "", str(v.get("attackdate") or "")[:10]
         enlace = (v.get("press") or {}).get("link") or (
             "https://www.ransomware.live/id/" + base64.b64encode(f"{dom}@{ataque}".encode()).decode() if dom and ataque else "")
-        return datetime.fromisoformat(parse_fecha(f)), enlace, v.get("data_size") or "", v.get("group") or ""
+        return (datetime.fromisoformat(parse_fecha(f)), enlace, v.get("data_size") or "", v.get("group") or "",
+                v.get("screenshot") or "")
     return None
 
 
@@ -8014,9 +8028,11 @@ def _foros_filtrar_antiguas(s, est, alertas):
         if s["tipo"] == "filtracion":
             v = _rlive_victima(a.get("organizacion") or a["texto"], a.get("entidades"))
             if v:
-                fecha, enlace, tam, grupo = v
+                fecha, enlace, tam, grupo, captura = v
                 if enlace:
                     a["url"] = enlace
+                if captura:
+                    a["captura"] = captura
                 a["texto"] += f" · publicado el {fecha.astimezone(LIMA):%d/%m/%Y}" + (f" · {tam} declarados" if tam else "")
                 if ahora() - fecha > timedelta(days=7):
                     silenciar.append(a)
