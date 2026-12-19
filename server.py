@@ -7939,6 +7939,62 @@ def foros_leer_sitio(s):
     return "ok", alertas, items
 
 
+def _rlive_victima(texto, entidades):
+    """Busca la víctima en ransomware.live (público, sin Tor): (fecha de publicación, enlace público, tamaño) o None."""
+    m = re.search(r"(?:https?://)?(?:www\.)?([a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,})", texto or "", re.I)
+    clave = (m.group(1).split(".")[0] if m else (entidades or [""])[0]).strip().lower()
+    if len(clave) < 4:
+        return None
+    try:
+        datos = json.loads(http_get("https://api.ransomware.live/v2/searchvictims/" + urllib.parse.quote(clave), timeout=30))
+    except Exception:
+        return None
+    for v in datos if isinstance(datos, list) else []:
+        f = v.get("discovered") or v.get("attackdate")
+        if not f:
+            continue
+        dom, ataque = v.get("domain") or "", str(v.get("attackdate") or "")[:10]
+        enlace = (v.get("press") or {}).get("link") or (
+            "https://www.ransomware.live/id/" + base64.b64encode(f"{dom}@{ataque}".encode()).decode() if dom and ataque else "")
+        return datetime.fromisoformat(parse_fecha(f)), enlace, v.get("data_size") or "", v.get("group") or ""
+    return None
+
+
+def _foros_filtrar_antiguas(s, est, alertas):
+    """19/12/2026: el sitio de Direwolf se leyó por primera vez y avisó como nuevo el listado de Interseguro del 13/10.
+    (1) La primera lectura de cada sitio solo siembra: lo que ya estaba publicado se guarda sin avisar. (2) En sitios de
+    filtración, si ransomware.live tiene a la víctima publicada hace más de 7 días, tampoco suena (es un listado viejo);
+    si es reciente, el aviso lleva el enlace público de ransomware.live, la fecha y el tamaño declarado."""
+    if est != "ok" or not alertas:
+        return alertas
+    with _db_lock, db() as con:
+        con.execute("CREATE TABLE IF NOT EXISTS marcas (clave TEXT PRIMARY KEY, valor TEXT)")
+        sembrado = con.execute("SELECT 1 FROM marcas WHERE clave = ?", (f"foro_sembrado|{s['id']}",)).fetchone()
+    silenciar, quedan = [], []
+    for a in alertas:
+        if not sembrado:
+            silenciar.append(a)
+            continue
+        if s["tipo"] == "filtracion":
+            v = _rlive_victima(a.get("organizacion") or a["texto"], a.get("entidades"))
+            if v:
+                fecha, enlace, tam, grupo = v
+                if enlace:
+                    a["url"] = enlace
+                a["texto"] += f" · publicado el {fecha.astimezone(LIMA):%d/%m/%Y}" + (f" · {tam} declarados" if tam else "")
+                if ahora() - fecha > timedelta(days=7):
+                    silenciar.append(a)
+                    continue
+        quedan.append(a)
+    if silenciar:  # quedan en el registro (para el historial y la deduplicación), marcadas como ya notificadas
+        _registrar_alertas(silenciar)
+        with _db_lock, db() as con:
+            con.executemany("UPDATE alertas_ciber SET notificada = 1 WHERE id = ?", [(a["id"],) for a in silenciar])
+    if not sembrado:
+        _guardar_marca(f"foro_sembrado|{s['id']}", iso(ahora()))
+    return quedan
+
+
 def ciber_foros():
     """Fuente del módulo de ciberseguridad (cada 2 h): lee unos pocos sitios por pasada, de a uno, a través de Tor."""
     if not CONFIG.get("foros", {}).get("activo", True):
@@ -7956,6 +8012,7 @@ def ciber_foros():
         t0 = time.time()
         est, al, it = foros_leer_sitio(s)
         _FOROS_ESTADO[s["id"]] = {"nombre": s["nombre"], "tipo": s["tipo"], "estado": est, "revisado": iso(ahora()), "hallazgos": len(al), "seg": round(time.time() - t0, 1)}
+        al = _foros_filtrar_antiguas(s, est, al)
         out += al
         items_intel += it
         time.sleep(FOROS_ESPERA_SITIO)
