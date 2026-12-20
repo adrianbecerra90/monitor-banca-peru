@@ -8578,12 +8578,30 @@ def _ia_post(p, ruta, cuerpo=None, timeout=240):
 
 
 _MODELOS_RETIRADOS = set()  # modelos que el proveedor dio de baja (HTTP 410): no se vuelven a probar
+# 20/12/2026: el modelo principal de NVIDIA (también vía OpenRouter) quedó «DEGRADED» y Groq agotó su cupo diario; cada
+# 30 min se volvía a probar el principal, con dos fallos por vez. Ahora el modelo queda en espera un tiempo (por proveedor).
+_MODELOS_EN_ESPERA = {}  # (proveedor, modelo) -> time.time() hasta el que no se prueba
+
+
+def _ia_poner_en_espera(p, modelo, detalle):
+    d = (detalle or "").lower()
+    if "per day" in d or "tokens per day" in d or "requests per day" in d:
+        espera = 3 * 3600
+    elif "degraded" in d or "cannot be invoked" in d or "no endpoints" in d or "not found" in d:
+        espera = 2 * 3600
+    else:
+        return False
+    _MODELOS_EN_ESPERA[(p.get("nombre"), modelo)] = time.time() + espera
+    print(f"  IA {p.get('nombre')}: {modelo} en espera {espera // 3600} h ({'cupo diario' if espera > 7200 else 'no disponible'})",
+          flush=True)
+    return True
 
 
 def _ia_modelos(p):
     """Modelos a probar, en orden: el principal y luego los alternativos que la cuenta tenga disponibles."""
-    candidatos = [m for m in [p.get("modelo")] + [m for m in p.get("modelos_alternativos", []) if m != p.get("modelo")]
-                  if m and m not in _MODELOS_RETIRADOS] or [p.get("modelo")]
+    todos = [m for m in [p.get("modelo")] + [m for m in p.get("modelos_alternativos", []) if m != p.get("modelo")]
+             if m and m not in _MODELOS_RETIRADOS]
+    candidatos = [m for m in todos if _MODELOS_EN_ESPERA.get((p.get("nombre"), m), 0) < time.time()] or todos or [p.get("modelo")]
     try:
         disponibles = {m["id"] for m in _ia_post(p, "/models", timeout=20).get("data", [])}
         if disponibles:
@@ -9120,8 +9138,11 @@ def trabajador_ia(k):
                 lote = max(1, min(lote, p.get("lote", 20)) - 1) if "too large" in detalle.lower() else lote
                 time.sleep(min(max(espera, 2), 90))
                 continue
+            if isinstance(e, urllib.error.HTTPError) and e.code == 410:
                 _MODELOS_RETIRADOS.add(modelo)  # dado de baja por el proveedor: se pasa al siguiente y no se reintenta
                 modelos, idx_modelo = _ia_modelos(p), 0
+            elif _ia_poner_en_espera(p, modelo, detalle):  # caído o sin cupo del día: al siguiente modelo, ya
+                modelos, idx_modelo, fallos_modelo = _ia_modelos(p), 0, -1
             ruta_fallo("IA", nombre, RuntimeError(f"{type(e).__name__}: {e} {detalle}".strip()))
             print(f"[{datetime.now():%H:%M:%S}] IA {nombre}: {type(e).__name__}: {e} {detalle}", flush=True)
             fallos_modelo += 1
