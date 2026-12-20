@@ -6500,6 +6500,12 @@ def _principal_ok(fuente):
     return datetime.fromisoformat(r[0]) if r and r[0] else None
 
 
+def _leer_hueco(clave):
+    with _db_lock, db() as con:
+        r = con.execute("SELECT valor FROM marcas WHERE clave = ?", (clave,)).fetchone()
+    return datetime.fromisoformat(r[0]) if r and r[0] else None
+
+
 def _vigilar_rutas_principales():
     for fuente, minutos, que in RUTAS_PRINCIPALES_VIGILADAS:
         ultima, clave = _principal_ok(fuente), f"fuente_caida|{fuente} · rutas principales"
@@ -6513,13 +6519,17 @@ def _vigilar_rutas_principales():
                                 f"Mientras tanto se pierden: {que}.\nSuele resolverse reiniciando RSSHub en el servidor.",
                                 url=f"{_url_panel()}#estado", tipo="Fuente caída", nivel="Grave", etiquetas="warning")
             _guardar_marca(clave, iso(ahora()))
+            _guardar_marca(f"hueco|{clave}", iso(ultima or _ARRANQUE))
         elif caida and ultima and ultima > datetime.fromisoformat(caida[0]):
+            hueco = _leer_hueco(f"hueco|{clave}") or datetime.fromisoformat(caida[0]) - timedelta(minutes=minutos)
             enviar_notificacion(f"Fuente recuperada · {fuente} (vía principal)",
-                                f"Las rutas principales vuelven a responder (a las {ultima.astimezone(LIMA):%H:%M}).",
+                                f"Las rutas principales vuelven a responder (a las {ultima.astimezone(LIMA):%H:%M}).\n"
+                                f"Recuperando lo publicado desde las {hueco.astimezone(LIMA):%H:%M del %d/%m}; aviso al terminar.",
                                 url=f"{_url_panel()}#estado", tipo="Fuente caída", nivel="Informativo",
                                 prioridad="low", etiquetas="white_check_mark")
             with _db_lock, db() as con:
-                con.execute("DELETE FROM marcas WHERE clave = ?", (clave,))
+                con.execute("DELETE FROM marcas WHERE clave IN (?, ?)", (clave, f"hueco|{clave}"))
+            programar_recuperacion(fuente, hueco, ahora(), "vía principal caída")
 
 
 def vigilar_fuentes():
@@ -6551,19 +6561,230 @@ def vigilar_fuentes():
                                 f"Mientras tanto no se ven: {que}.\nRevisa Estado de fuentes en el panel.",
                                 url=f"{_url_panel()}#estado", tipo="Fuente caída", nivel="Grave", etiquetas="warning")
             _guardar_marca(f"fuente_caida|{nombre}", iso(ahora()))
+            _guardar_marca(f"hueco|{nombre}", iso(ultima or _ARRANQUE))
         elif caida and ultima and ultima > datetime.fromisoformat(caida[0]) and not (
                 # X solo se da por recuperada si responde su vía principal: los datos del respaldo de pago no bastan
                 nombre.startswith("X") and not ((_principal_ok("X") or ultima - timedelta(days=3650)) > datetime.fromisoformat(caida[0]))):
+            recup = "X" if nombre.startswith("X") else "Noticias" if nombre == "Noticias" else None
+            hueco = _leer_hueco(f"hueco|{nombre}") or datetime.fromisoformat(caida[0]) - umbral
             enviar_notificacion(f"Fuente recuperada · {nombre}",
-                                f"Vuelve a traer datos (último a las {ultima.astimezone(LIMA):%H:%M}).",
+                                f"Vuelve a traer datos (último a las {ultima.astimezone(LIMA):%H:%M})." +
+                                (f"\nRecuperando lo publicado desde las {hueco.astimezone(LIMA):%H:%M del %d/%m}; aviso al terminar."
+                                 if recup else ""),
                                 url=f"{_url_panel()}#estado", tipo="Fuente caída", nivel="Informativo",
                                 prioridad="low", etiquetas="white_check_mark")
             with _db_lock, db() as con:
-                con.execute("DELETE FROM marcas WHERE clave = ?", (f"fuente_caida|{nombre}",))
+                con.execute("DELETE FROM marcas WHERE clave IN (?, ?)", (f"fuente_caida|{nombre}", f"hueco|{nombre}"))
+            if recup:
+                programar_recuperacion(recup, hueco, ahora(), f"{nombre} caída")
+
+
+# ---- Recuperación automática tras caídas (20/12/2026, pedido del analista: «después de cada caída, debe correr un
+# batch para recuperar lo perdido»). Cuando una fuente vuelve (o el monitor arranca tras estar apagado), se buscan las
+# publicaciones del periodo perdido: X por RSSHub con since_time/until_time (gratis; quejas y cuentas de los bancos,
+# más las cuentas referentes de ciberseguridad) y Noticias por rango de fechas. Lo recuperado entra sin avisos de
+# quejas (ya es pasado), pero un aviso final resume lo encontrado y marca posibles picos no vistos; las alertas de
+# ciberseguridad recuperadas sí se avisan (con su fecha de publicación). Lo pendiente sobrevive a un reinicio.
+RECUP_MAX_HORAS = 72          # más atrás, RSSHub/X dejan de ser confiables y el costo en búsquedas se dispara
+RECUP_MARGEN_MIN = 15
+RECUP_APAGADO_MIN = 20        # el monitor apagado más de esto (no un despliegue normal) también dispara la recuperación
+_RECUP_LOCK = threading.Lock()
+
+
+def _recup_pendientes():
+    with _db_lock, db() as con:
+        con.execute("CREATE TABLE IF NOT EXISTS marcas (clave TEXT PRIMARY KEY, valor TEXT)")
+        r = con.execute("SELECT valor FROM marcas WHERE clave = 'recuperacion_pendiente'").fetchone()
+    try:
+        return json.loads(r[0]) if r and r[0] else {}
+    except ValueError:
+        return {}
+
+
+def programar_recuperacion(fuente, desde, hasta=None, motivo="", demora=0):
+    """Anota el periodo perdido de una fuente ('X' o 'Noticias') y arranca la recuperación en segundo plano."""
+    hasta = hasta or ahora()
+    desde = max(desde - timedelta(minutes=RECUP_MARGEN_MIN), hasta - timedelta(hours=RECUP_MAX_HORAS))
+    if hasta - desde < timedelta(minutes=RECUP_MARGEN_MIN + 5):
+        return
+    with _RECUP_ESTADO_LOCK:
+        pend = _recup_pendientes()
+        if fuente in pend:  # se une con lo que ya estaba pendiente
+            a, b, m = pend[fuente]
+            desde, hasta, motivo = min(desde, datetime.fromisoformat(a)), max(hasta, datetime.fromisoformat(b)), m or motivo
+        pend[fuente] = [iso(desde), iso(hasta), motivo]
+        _guardar_marca("recuperacion_pendiente", json.dumps(pend))
+    print(f"[{datetime.now():%H:%M:%S}] Recuperación programada · {fuente} {desde.astimezone(LIMA):%d/%m %H:%M} → "
+          f"{hasta.astimezone(LIMA):%d/%m %H:%M} ({motivo})", flush=True)
+    threading.Thread(target=_trabajador_recuperacion, args=(demora,), daemon=True).start()
+
+
+_RECUP_ESTADO_LOCK = threading.Lock()
+
+
+def _trabajador_recuperacion(demora=0):
+    if not _RECUP_LOCK.acquire(blocking=False):
+        return  # ya hay una en curso: tomará lo nuevo al terminar la actual
+    try:
+        if demora:
+            time.sleep(demora)
+        while True:
+            pend = _recup_pendientes()
+            if not pend:
+                break
+            fuente, (a, b, motivo) = next(iter(pend.items()))
+            desde, hasta = datetime.fromisoformat(a), datetime.fromisoformat(b)
+            ESTADO["recuperacion"] = {"fuente": fuente, "desde": a, "hasta": b, "inicio": iso(ahora())}
+            t0 = ahora()
+            try:
+                detalle = _recuperar_fuente(fuente, desde, hasta)
+            except Exception as e:
+                detalle = {"error": f"{type(e).__name__}: {e}"[:200]}
+            with _RECUP_ESTADO_LOCK:
+                pend = _recup_pendientes()
+                if pend.get(fuente) == [a, b, motivo]:
+                    pend.pop(fuente)
+                else:  # llegó otra caída mientras tanto: queda solo lo posterior a lo ya recuperado
+                    pend.setdefault(fuente, [a, b, motivo])[0] = max(pend[fuente][0], b)
+                _guardar_marca("recuperacion_pendiente", json.dumps(pend))
+            ESTADO["recuperacion"] = {"ultima": {"fuente": fuente, "desde": a, "hasta": b, "fin": iso(ahora()), **detalle}}
+            try:
+                _avisar_recuperacion(fuente, desde, hasta, motivo, t0, detalle)
+            except Exception as e:
+                print(f"  Aviso de recuperación: {type(e).__name__}: {e}", flush=True)
+    finally:
+        _RECUP_LOCK.release()
+
+
+def _recuperar_fuente(fuente, desde, hasta):
+    if fuente == "X":
+        if not os.environ.get("RSSHUB_URL"):
+            return {"error": "sin RSSHub configurado"}
+        nuevos = recuperar_x(iso(desde), iso(hasta), pausa=35)
+        leidos_r, alertas = _recuperar_referentes(desde, hasta)
+        return {"nuevos": nuevos, "referentes_leidos": leidos_r, "alertas_ciber": alertas}
+    if fuente == "Noticias":
+        rango = (desde.astimezone(LIMA).date().isoformat(), (hasta.astimezone(LIMA) + timedelta(days=1)).date().isoformat())
+        items = fuente_noticias(rango) or []
+        return {"nuevos": guardar(items, en_vivo=False), "leidos": len(items)}
+    return {"error": "fuente sin recuperación"}
+
+
+def _recuperar_referentes(desde, hasta):
+    """Cuentas referentes de ciberseguridad en el periodo perdido (mismos grupos que la lectura en vivo)."""
+    base = os.environ.get("RSSHUB_URL", "").rstrip("/")
+    cfg = _cfg_referentes()
+    handles = [str(h).lstrip("@").strip() for h in cfg.get("cuentas", [])]
+    handles = [h for h in handles if re.fullmatch(r"\w{1,30}", h)]
+    peru = {str(x).lstrip("@").lower() for x in cfg.get("cuentas_peru", [])}
+    propias = [h for h in handles if h.lower() in peru]
+    resto = [h for h in handles if h.lower() not in peru]
+    grupos = ([propias] if propias else []) + [resto[i:i + 4] for i in range(0, len(resto), 4)]
+    nuevas, leidos, detenida = [], 0, False
+    for g in grupos:
+        if detenida:
+            break
+        pila = [(max(desde, t - timedelta(hours=6)), t) for t in
+                [hasta - timedelta(hours=6 * k) for k in range(int((hasta - desde).total_seconds() // 21600) + 1)] if t > desde]
+        while pila:
+            a, b = pila.pop(0)
+            q = "(" + " OR ".join(f"from:{x}" for x in g) + f") since_time:{int(a.timestamp())} until_time:{int(b.timestamp())}"
+            try:
+                items = _rsshub_buscar(base, q, {})
+            except (LimiteX, RutaInactiva) as e:
+                print(f"  recuperar referentes · detenida: {type(e).__name__}", flush=True)
+                detenida = True
+                break
+            except Exception as e:
+                print(f"  recuperar referentes · {a.astimezone(LIMA):%d/%m %H:%M}: {type(e).__name__}", flush=True)
+                items = []
+            time.sleep(35)
+            if len(items) >= 20 and b - a > timedelta(minutes=30):
+                m = a + (b - a) / 2
+                pila[:0] = [(a, m), (m, b)]
+                continue
+            leidos += len(items)
+            for it in items:
+                if not _habla_de_ciberincidente(it["texto"]):
+                    continue
+                ev = evaluar_alerta_ciber(it["texto"], it["autor"].lstrip("@").lower() in peru)
+                if ev:
+                    nuevas.append({"id": it["id"], "texto": it["texto"], "url": it["url"], "fecha": it["fecha"],
+                                   "cuenta": it["autor"], **ev})
+    para_avisar = _registrar_alertas(nuevas, al_panel=True)
+    if para_avisar:
+        _avisar_ciber(para_avisar, cfg)
+    return leidos, len(para_avisar)
+
+
+def _avisar_recuperacion(fuente, desde, hasta, motivo, t0, detalle):
+    """Resumen de lo recuperado: cuántas publicaciones, quejas por entidad y posibles picos que no se vieron."""
+    periodo = f"{desde.astimezone(LIMA):%d/%m %H:%M} – {hasta.astimezone(LIMA):%d/%m %H:%M}"
+    if detalle.get("error"):
+        cuerpo = f"No se pudo recuperar {fuente} del periodo {periodo}: {detalle['error']}."
+        print(f"[{datetime.now():%H:%M:%S}] Recuperación {fuente}: {cuerpo}", flush=True)
+        if _hay_canal_aviso():
+            enviar_notificacion(f"Recuperación fallida · {fuente}", cuerpo, url=f"{_url_panel()}#estado",
+                                tipo="Fuente caída", nivel="Medio", prioridad="default", etiquetas="warning")
+        return
+    with _db_lock, db() as con:
+        filas = con.execute("SELECT bancos, autor, fecha, es_queja FROM items WHERE fuente = ? AND capturado >= ? "
+                            "AND fecha >= ? AND fecha <= ? AND oculto = 0", (fuente, iso(t0), iso(desde), iso(hasta))).fetchall()
+    quejas, ventanas_q = {}, {}
+    for r in filas:
+        if not r["es_queja"]:
+            continue
+        f_ = datetime.fromisoformat(r["fecha"])
+        v = f_.replace(minute=(f_.minute // 30) * 30, second=0, microsecond=0)
+        for b in json.loads(r["bancos"] or "[]"):
+            quejas[b] = quejas.get(b, 0) + 1
+            ventanas_q.setdefault((b, v), set()).add((r["autor"] or "").lower())
+    minimo = CONFIG.get("alerta_x", {}).get("min_quejas", 5)
+    picos = sorted(((b, v, len(u)) for (b, v), u in ventanas_q.items() if len(u) >= minimo), key=lambda x: -x[2])
+    picos_b = {}
+    for b, v, n in picos:
+        picos_b.setdefault(b, (v, n))
+    lineas = [f"Periodo: {periodo} ({motivo or 'caída'}).",
+              f"Publicaciones nuevas recuperadas: {len(filas)}" + (f" · {sum(quejas.values())} quejas" if quejas else "") + "."]
+    if quejas:
+        lineas.append("Quejas por entidad: " + ", ".join(f"{b} {n}" for b, n in sorted(quejas.items(), key=lambda x: -x[1])[:8]) + ".")
+    if picos_b:
+        lineas.append("⚠️ Posible pico que no se vio en vivo: " + "; ".join(
+            f"{b} {n} usuarios entre {v.astimezone(LIMA):%d/%m %H:%M} y {(v + timedelta(minutes=30)).astimezone(LIMA):%H:%M}"
+            for b, (v, n) in list(picos_b.items())[:4]) + ". Revisar si sigue o ya pasó.")
+    if detalle.get("alertas_ciber"):
+        lineas.append(f"Alertas de ciberseguridad recuperadas: {detalle['alertas_ciber']} (avisadas por separado).")
+    cuerpo = "\n".join(lineas)
+    print(f"[{datetime.now():%H:%M:%S}] Recuperación {fuente}: " + " ".join(lineas), flush=True)
+    if _hay_canal_aviso():
+        enviar_notificacion(f"Recuperado · {fuente} ({periodo})", cuerpo, url=f"{_url_panel()}#estado",
+                            tipo="Fuente caída", nivel="Medio" if picos_b else "Informativo",
+                            prioridad="default" if picos_b else "low", etiquetas="inbox_tray")
+
+
+def _revisar_apagado():
+    """Al arrancar: si el monitor estuvo apagado más de RECUP_APAGADO_MIN, recupera ese periodo; y retoma lo que
+    había quedado pendiente de una recuperación anterior."""
+    with _db_lock, db() as con:
+        con.execute("CREATE TABLE IF NOT EXISTS marcas (clave TEXT PRIMARY KEY, valor TEXT)")
+        r = con.execute("SELECT valor FROM marcas WHERE clave = 'monitor_vivo'").fetchone()
+    vivo = datetime.fromisoformat(r[0]) if r and r[0] else None
+    if vivo and _ARRANQUE - vivo > timedelta(minutes=RECUP_APAGADO_MIN):
+        m_ = int((_ARRANQUE - vivo).total_seconds() // 60)
+        motivo = f"monitor apagado {m_ // 60} h {m_ % 60} min" if m_ >= 60 else f"monitor apagado {m_} min"
+        programar_recuperacion("X", vivo, _ARRANQUE, motivo, demora=180)
+        if _ARRANQUE - vivo > timedelta(hours=36):  # en vivo, Noticias ya mira los últimos 2 días
+            programar_recuperacion("Noticias", vivo, _ARRANQUE, motivo, demora=180)
+    elif _recup_pendientes():
+        threading.Thread(target=_trabajador_recuperacion, args=(180,), daemon=True).start()
 
 
 def trabajador_notificaciones():
     while True:
+        try:
+            _guardar_marca("monitor_vivo", iso(ahora()))
+        except Exception:
+            pass
         try:
             vigilar_fuentes()
             _latido()
@@ -16213,6 +16434,10 @@ def main():
     threading.Thread(target=trabajador_lluvia, daemon=True).start()
     threading.Thread(target=trabajador_archivo, daemon=True).start()
     threading.Thread(target=trabajador_sync, daemon=True).start()
+    try:
+        _revisar_apagado()
+    except Exception as e:
+        print(f"  Recuperación tras apagado: {type(e).__name__}: {e}", flush=True)
     threading.Thread(target=trabajador_notificaciones, daemon=True).start()
     threading.Thread(target=trabajador_referentes, daemon=True).start()
     threading.Thread(target=trabajador_inteligencia, daemon=True).start()
