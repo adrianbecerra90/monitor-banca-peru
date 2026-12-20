@@ -201,6 +201,49 @@ body.lector .solo-admin,body.lector #fuentes button,body.lector .hist-card{displ
 .empty{color:var(--muted);padding:30px;text-align:center}
 .keys a{color:var(--acc)}
 @media(max-width:600px){header,.wrap{padding-left:16px;padding-right:16px}.frow .lbl{width:100%}.ent{grid-template-columns:96px 1fr 44px}.bar{grid-template-columns:110px 1fr 30px}}
+/* INICIO: semáforo (colores de estado reservados; siempre con ícono y palabra) */
+:root{--s-ok:#0aac23;--s-vig:#fbb315;--s-ale:#f18a59;--s-cri:#dc3c3d;--s-nd:#b9b8b3}
+body[data-vista="inicio"] [data-vistas]:not([data-vistas~="inicio"]),body[data-vista="inicio"] .grid{display:none}
+#sec-inicio{display:grid;gap:14px}
+#sec-inicio h2{font-size:14px;margin:0 0 10px;display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.ini-ver{display:grid;grid-template-columns:1fr auto;gap:16px;align-items:center}
+.ini-frase{font-size:17px;line-height:1.4}
+.ini-kpis{display:flex;gap:8px;flex-wrap:wrap}
+.ini-kpi{background:var(--chip);border-radius:8px;padding:8px 12px;min-width:96px}.ini-kpi b{display:block;font-size:22px;line-height:1.1}
+.ini-fuentes{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.ini-fuente{font-size:11px;padding:2px 8px;border-radius:999px;background:var(--chip);color:var(--ink2)}.ini-fuente.mal{color:var(--s-cri);font-weight:600}
+.ini-f2{display:grid;grid-template-columns:minmax(0,2.2fr) minmax(280px,1fr);gap:14px}
+.ini-f3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+@media (max-width:1100px){.ini-f2,.ini-f3,.ini-ver{grid-template-columns:1fr}}
+.ini-tabla{overflow-x:auto}
+#sec-inicio table{width:100%;border-collapse:collapse}
+#sec-inicio th{font-size:11px;font-weight:600;color:var(--muted);text-align:left;padding:4px 6px;text-transform:uppercase;letter-spacing:.03em}
+#sec-inicio td{padding:5px 6px;border-top:1px solid var(--line);vertical-align:middle}
+#sec-inicio tr.g td{border-top:none;padding-top:10px;font-size:11px;color:var(--muted);font-weight:600;text-transform:uppercase;letter-spacing:.03em}
+#sec-inicio tr.sis td{background:var(--chip);font-weight:600}
+.ini-ent{font-weight:600;white-space:nowrap}
+.ini-sem{display:flex;align-items:flex-start;gap:7px;min-width:0;cursor:pointer;border-radius:6px;padding:3px 4px}
+.ini-sem:hover{background:var(--chip)}
+.luz{flex:none;width:22px;height:22px;border-radius:50%;display:grid;place-items:center;color:#fff;font-size:12px;font-weight:700;margin-top:1px}
+.luz.ok{background:var(--s-ok)}.luz.vig{background:var(--s-vig);color:#3a2a00}.luz.ale{background:var(--s-ale);color:#3a1600}.luz.cri{background:var(--s-cri)}.luz.nd{background:var(--s-nd);color:#222}.luz.na{background:transparent;color:var(--muted);border:1px dashed var(--line)}
+.ini-sem .n{font-size:12px;font-weight:600}.ini-sem .m{font-size:11.5px;color:var(--ink2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:170px}
+.ini-hist{display:flex;gap:2px}.ini-hist i{width:8px;height:14px;border-radius:2px;display:block;background:var(--line)}
+.ini-hist i.ok{background:var(--s-ok)}.ini-hist i.vig{background:var(--s-vig)}.ini-hist i.ale{background:var(--s-ale)}.ini-hist i.cri{background:var(--s-cri)}.ini-hist i.nd{background:var(--s-nd)}
+.ini-cambio{font-size:11px;color:var(--muted);white-space:nowrap;font-weight:400}
+.ini-at{display:grid;gap:8px}
+.ini-item{display:grid;grid-template-columns:22px 1fr;gap:8px;padding:8px;border:1px solid var(--line);border-radius:8px;cursor:pointer}
+.ini-item:hover{background:var(--chip)}
+.ini-item .q{font-weight:600;font-size:13px}.ini-item .a{font-size:12px;color:var(--ink2)}.ini-item .a b{color:var(--ink)}
+.ini-tema{display:grid;grid-template-columns:24px 1fr 110px 44px;gap:8px;align-items:center;padding:6px 0;border-top:1px solid var(--line)}
+.ini-tema .num{text-align:right;font-variant-numeric:tabular-nums;font-weight:600}
+.ini-pg{font-size:11px;color:var(--muted);font-weight:600;text-transform:uppercase;letter-spacing:.03em;margin:10px 0 4px}
+.ini-prov{display:flex;gap:8px;align-items:flex-start;padding:4px 0}.ini-prov .m{font-size:11.5px;color:var(--ink2)}
+.ini-verdes{font-size:12px;color:var(--ink2);padding:4px 0;display:flex;gap:8px;align-items:center}
+.ini-ley{display:flex;gap:12px;flex-wrap:wrap;font-size:11.5px;color:var(--ink2);margin-top:6px}
+.ini-ley span{display:flex;gap:5px;align-items:center}.ini-ley .luz{width:16px;height:16px;font-size:10px}
+#ini-mapa path{stroke:var(--surface);stroke-width:1;cursor:pointer}#ini-mapa path:hover{stroke:var(--ink);stroke-width:1.5}
+.ini-mapa{display:grid;grid-template-columns:minmax(0,1fr) 160px;gap:8px;align-items:start}
+.ini-deps{max-height:390px;overflow:auto}.ini-deps div{font-size:12px;padding:3px 0;display:flex;gap:6px;align-items:center}
 </style>
 </head>
 <body>
@@ -227,8 +270,28 @@ body.lector .solo-admin,body.lector #fuentes button,body.lector .hist-card{displ
   <div id="aviso-pausa"></div>
   <div id="picos"></div><div id="alerta-x"></div>
   <nav class="vistas" role="tablist" aria-label="Secciones del panel">
-    <button role="tab" data-vista="monitoreo">Monitoreo</button><button role="tab" data-vista="ciber">🛡️ Ciberseguridad <span class="badge" id="vista-ciber-n" hidden></span></button><button role="tab" data-vista="inteligencia">🔎 Inteligencia</button><button role="tab" data-vista="analisis">Análisis</button><button role="tab" data-vista="fen">🌧️ FEN y lluvias</button><button role="tab" data-vista="casos">📁 Casos <span class="badge" id="vista-casos-n" hidden></span></button><button role="tab" data-vista="sistema">Sistema</button>
+    <button role="tab" data-vista="inicio">🏠 Inicio</button><button role="tab" data-vista="monitoreo">Monitoreo</button><button role="tab" data-vista="ciber">🛡️ Ciberseguridad <span class="badge" id="vista-ciber-n" hidden></span></button><button role="tab" data-vista="inteligencia">🔎 Inteligencia</button><button role="tab" data-vista="analisis">Análisis</button><button role="tab" data-vista="fen">🌧️ FEN y lluvias</button><button role="tab" data-vista="casos">📁 Casos <span class="badge" id="vista-casos-n" hidden></span></button><button role="tab" data-vista="sistema">Sistema</button>
   </nav>
+  <div data-vistas="inicio" id="sec-inicio">
+    <section class="card ini-ver">
+      <div><h2 style="justify-content:flex-start">¿Qué está pasando ahora? <span class="sub" id="ini-hora" style="font-weight:400"></span></h2>
+        <div class="ini-frase" id="ini-frase">Cargando…</div><div class="ini-fuentes" id="ini-fuentes"></div></div>
+      <div class="ini-kpis" id="ini-kpis"></div>
+    </section>
+    <div class="ini-f2">
+      <section class="card"><h2>Semáforo por entidad <span class="sub">últimas 24 h · clic para ver el detalle</span></h2>
+        <div class="ini-tabla"><table><thead><tr><th>Entidad</th><th>Servicios financieros</th><th>Reputación</th><th>Ciberseguridad</th><th>7 días</th></tr></thead><tbody id="ini-matriz"></tbody></table></div>
+        <div class="ini-ley" id="ini-ley"></div></section>
+      <section class="card"><h2>Qué atender ahora <span class="sub">ordenado por gravedad</span></h2><div class="ini-at" id="ini-atender"></div></section>
+    </div>
+    <div class="ini-f3">
+      <section class="card"><h2>Por tema <span class="sub">14 días</span></h2><div id="ini-temas"></div></section>
+      <section class="card"><h2>Por territorio <span class="sub">riesgo por departamento</span></h2>
+        <div class="ini-mapa"><svg id="ini-mapa" viewBox="0 0 300 400" role="img" aria-label="Mapa del Perú por departamento"></svg><div class="ini-deps" id="ini-deps"></div></div>
+        <div class="sub" style="margin-top:6px">Fuente: casos FEN abiertos (lluvias y peligros por provincia). Las quejas casi nunca traen ubicación.</div></section>
+      <section class="card"><h2>Proveedores clave <span class="sub">del sistema financiero</span></h2><div id="ini-prov"></div></section>
+    </div>
+  </div>
   <div id="ciber-resumen" data-vistas="monitoreo analisis"></div>
 
   <div data-vistas="monitoreo analisis" class="card filters">
@@ -1279,16 +1342,77 @@ async function cargarAttack(){try{const d=await fetch('/api/inteligencia/attack?
 }catch(e){$('#intel-attack').textContent='No se pudo cargar: '+e}}
 $('#attack-sem').onchange=cargarAttack;
 let VISTA='monitoreo';
-function abrirVista(v,guardar=true){if(!['monitoreo','ciber','inteligencia','analisis','fen','casos','sistema'].includes(v))v='monitoreo';VISTA=v;document.body.dataset.vista=v;
+// ---------------- INICIO ----------------
+const LUZ={ok:['✓','Normal'],vig:['!','Vigilar'],ale:['!!','Alerta'],cri:['✕','Crítico'],nd:['?','Sin datos'],na:['–','No aplica']};
+const LUZ_ORD=['cri','ale','vig','ok','nd','na'];
+const luzH=k=>`<span class="luz ${k}" role="img" aria-label="${LUZ[k][1]}">${LUZ[k][0]}</span>`;
+let INI_GEO=null,INI_T=0;
+const DIM_NOM={servicios:'servicios',reputacion:'reputación',ciber:'ciber'};
+function iniHora(s){const d=new Date(s),h=new Date();return d.toDateString()===h.toDateString()?d.toLocaleTimeString('es-PE',{hour:'2-digit',minute:'2-digit'}):d.toLocaleString('es-PE',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}
+async function cargarInicio(forzar){
+  if(!forzar&&Date.now()-INI_T<55000)return;INI_T=Date.now();
+  let D;try{D=await fetch('/api/inicio').then(r=>r.json())}catch(e){$('#ini-frase').textContent='No se pudo cargar el resumen: '+e;return}
+  $('#ini-hora').textContent='al '+iniHora(D.generado)+' · se recalcula cada 2 min';
+  $('#ini-frase').innerHTML=D.frase; // HTML armado en el servidor solo con nombres de entidades y textos de reglas
+  const k=D.kpis;
+  $('#ini-kpis').innerHTML=[[k.rojo,'en rojo'],[k.alerta,'en alerta'],[k.vigilancia,'en vigilancia'],[k.casos,'casos abiertos'],[k.fen,'provincias FEN'],[k.fuentes_ok+'/'+k.fuentes,'fuentes al día']]
+    .map(([v,t])=>`<div class="ini-kpi"><b>${esc(v)}</b><span class="sub">${t}</span></div>`).join('');
+  $('#ini-fuentes').innerHTML=D.fuentes.map(f=>`<span class="ini-fuente${f.ok?'':' mal'}" title="${f.ok?'Al día':'Sin datos desde '+esc(iniHora(f.desde))}">${f.ok?'●':'○'} ${esc(f.nombre)}${f.ok?'':' · caída'}</span>`).join('');
+  const celda=(c,enl)=>`<div class="ini-sem" data-enlace="${esc(c.enlace||enl||'')}" title="${esc(LUZ[c.nivel][1]+': '+c.titulo+(c.motivo?' — '+c.motivo:''))}">${luzH(c.nivel)}<div style="min-width:0"><div class="n">${esc(c.titulo)}</div>${c.motivo&&c.nivel!=='ok'?`<div class="m">${esc(c.motivo)}</div>`:''}</div></div>`;
+  const dims=['servicios','reputacion','ciber'];
+  let h=`<tr class="sis"><td class="ini-ent">Sistema</td>${dims.map(d=>`<td>${celda(D.sistema[d])}</td>`).join('')}<td></td></tr>`;
+  const dias=[...Array(7)].map((_,i)=>{const d=new Date();d.setDate(d.getDate()-6+i);return d.toLocaleDateString('es-PE',{weekday:'short',day:'2-digit',month:'2-digit'})});
+  for(const g of D.grupos){
+    const ents=D.matriz.filter(f=>f.grupo===g).sort((a,b)=>LUZ_ORD.indexOf(a.peor)-LUZ_ORD.indexOf(b.peor));
+    if(!ents.length)continue;
+    h+=`<tr class="g"><td colspan="5">${esc(g)}</td></tr>`;
+    for(const f of ents){
+      const c=f.cambio,sube=c&&(['na','nd','ok','vig','ale','cri'].indexOf(c.a)>['na','nd','ok','vig','ale','cri'].indexOf(c.de));
+      const cam=c?`<div class="ini-cambio">${sube?'↑':'↓'} ${DIM_NOM[c.dimension]} a ${LUZ[c.a][1].toLowerCase()} ${esc(iniHora(c.fecha))}</div>`:'';
+      h+=`<tr><td class="ini-ent">${esc(f.entidad)}${cam}</td>${dims.map(d=>`<td>${celda(f[d])}</td>`).join('')}
+        <td><div class="ini-hist">${(f.dias7||[]).map((x,i)=>`<i class="${x||''}" title="${dias[i]}: ${x?LUZ[x][1]:'sin registro'}"></i>`).join('')}</div></td></tr>`;
+    }
+  }
+  $('#ini-matriz').innerHTML=h;
+  $('#ini-ley').innerHTML=['ok','vig','ale','cri','nd','na'].map(x=>`<span>${luzH(x)} ${LUZ[x][1]}</span>`).join('')+'<span class="sub">7 días: peor estado de cada día (gris claro = sin registro)</span>';
+  $('#ini-atender').innerHTML=D.atender.length?D.atender.map(a=>`<div class="ini-item" data-enlace="${esc(a.enlace)}"${a.intel?` data-intel="${esc(a.intel)}"`:''}>${luzH(a.nivel)}<div><div class="q">${esc(a.titulo)}</div><div class="a">${esc(a.detalle)}${a.accion?` <b>${esc(a.accion)}</b>`:''}</div></div></div>`).join('')
+    :'<div class="sub">Nada que requiera acción ahora.</div>';
+  const chispa=v=>{const w=110,hh=24,m=Math.max(1,...v),y=x=>(hh-3-(x/m)*(hh-6)).toFixed(1);return `<svg width="${w}" height="${hh}" aria-hidden="true"><polyline fill="none" stroke="var(--muted)" stroke-width="1.5" points="${v.map((x,i)=>(i*(w-6)/(v.length-1)+2).toFixed(1)+','+y(x)).join(' ')}"/><circle cx="${w-4}" cy="${y(v[v.length-1])}" r="2.5" fill="var(--ink)"/></svg>`};
+  $('#ini-temas').innerHTML=D.temas.map(t=>`<div class="ini-tema" title="${esc(t.tema)}: ${LUZ[t.nivel][1]}${t.entidades.length?' — '+esc(t.entidades.join(', ')):''}. Línea: ${esc(t.unidad)} (14 días; hoy ${t.serie[t.serie.length-1]})">${luzH(t.nivel)}<span>${esc(t.tema)}</span>${chispa(t.serie)}<span class="num">${t.n}</span></div>`).join('')
+    +'<div class="sub" style="margin-top:6px">Número: entidades afectadas ahora (en FEN, provincias). Línea: volumen diario de 14 días (pasa el cursor para ver la unidad).</div>';
+  const cats=[];D.proveedores.forEach(p=>{if(!cats.includes(p.categoria))cats.push(p.categoria)});
+  cats.sort((a,b)=>(a.startsWith('Perú')?0:1)-(b.startsWith('Perú')?0:1));
+  $('#ini-prov').innerHTML=cats.map(c=>{const ps=D.proveedores.filter(p=>p.categoria===c),malos=ps.filter(p=>p.nivel!=='ok').sort((a,b)=>LUZ_ORD.indexOf(a.nivel)-LUZ_ORD.indexOf(b.nivel)),buenos=ps.filter(p=>p.nivel==='ok');
+    return `<div class="ini-pg">${esc(c)}</div>`+malos.map(p=>`<div class="ini-prov">${luzH(p.nivel)}<div><b>${esc(p.nombre)}</b><div class="m">${esc(p.motivo)}</div></div></div>`).join('')+
+      (buenos.length?`<div class="ini-verdes" title="${esc(buenos.map(b=>b.nombre).join(', '))}">${luzH('ok')} ${buenos.length===ps.length?'Todos':buenos.length} operando normal${buenos.length<5?': '+esc(buenos.map(b=>b.nombre).join(', ')):''}</div>`:'')}).join('');
+  try{INI_GEO=INI_GEO||await fetch('/static/geo/departamentos.json').then(r=>r.json())}catch(e){return}
+  const deps={};D.territorio.forEach(x=>deps[x.u]=x);
+  const pts=f=>(f.geometry.type==='Polygon'?[f.geometry.coordinates]:f.geometry.coordinates);
+  let x0=1e9,x1=-1e9,y0=1e9,y1=-1e9;
+  INI_GEO.features.forEach(f=>pts(f).forEach(p=>p.forEach(r=>r.forEach(([x,y])=>{x0=Math.min(x0,x);x1=Math.max(x1,x);y0=Math.min(y0,y);y1=Math.max(y1,y)}))));
+  const s=Math.min(290/(x1-x0),390/(y1-y0)),P=([x,y])=>((x-x0)*s+5).toFixed(1)+','+((y1-y)*s+5).toFixed(1);
+  const col={ok:'color-mix(in srgb,var(--s-ok) 18%,var(--surface))',vig:'var(--s-vig)',ale:'var(--s-ale)',cri:'var(--s-cri)'};
+  const nom={};INI_GEO.features.forEach(f=>nom[f.properties.u]=f.properties.n);
+  $('#ini-mapa').innerHTML=INI_GEO.features.map(f=>{const d=deps[f.properties.u],k=d?d.nivel:'ok';
+    return `<path fill="${col[k]||col.ok}" d="${pts(f).map(p=>p.map(r=>'M'+r.map(P).join('L')+'Z').join('')).join('')}"><title>${esc(f.properties.n)}: ${LUZ[k][1]}${d&&d.motivo?' — '+esc(d.motivo):''}</title></path>`}).join('');
+  const malos=D.territorio.filter(x=>x.nivel!=='ok');
+  $('#ini-deps').innerHTML=malos.map(x=>`<div>${luzH(x.nivel)}<span><b>${esc(nom[x.u]||x.u)}</b><br><span class="sub">${esc(x.motivo)}</span></span></div>`).join('')+`<div>${luzH('ok')}<span class="sub">${malos.length?'resto sin riesgo medio o mayor':'sin riesgo medio o mayor'}</span></div>`;
+}
+document.addEventListener('click',e=>{const el=e.target.closest('#sec-inicio [data-enlace]');if(!el||!el.dataset.enlace)return;
+  if(el.dataset.intel){abrirVista('inteligencia');setTimeout(()=>abrirTemaIntel(el.dataset.intel),300)}else abrirVista(el.dataset.enlace);window.scrollTo({top:0})});
+$('#ini-mapa').addEventListener('click',()=>abrirVista('fen'));
+setInterval(()=>{if(VISTA==='inicio'&&!document.hidden)cargarInicio()},60000);
+function abrirVista(v,guardar=true){if(!['inicio','monitoreo','ciber','inteligencia','analisis','fen','casos','sistema'].includes(v))v='inicio';VISTA=v;document.body.dataset.vista=v;
   document.querySelectorAll('.vistas [role=tab]').forEach(b=>b.setAttribute('aria-selected',b.dataset.vista===v?'true':'false'));
-  if(guardar){try{localStorage.setItem('monitor.vista',v)}catch(e){}history.replaceState(null,'',v==='monitoreo'?location.pathname:'#'+v)}
+  if(guardar){try{localStorage.setItem('monitor.vista',v)}catch(e){}history.replaceState(null,'',v==='inicio'?location.pathname:'#'+v)}
   if(v==='ciber'&&typeof marcarCiberVisto==='function')marcarCiberVisto();
+  if(v==='inicio')cargarInicio(true);
   if(v==='fen')abrirFen();
   if(v==='inteligencia'){cargarIntel();cargarAttack()}
   if(v==='monitoreo'||v==='analisis')setTimeout(()=>window.dispatchEvent(new Event('resize')),0)}
 document.querySelectorAll('.vistas [role=tab]').forEach(b=>b.onclick=()=>{abrirVista(b.dataset.vista);window.scrollTo({top:0})});
 $('#fm-detalle').onclick=e=>{e.preventDefault();abrirVista('sistema')};
-(function(){let v=location.hash.slice(1);if(!v){try{v=localStorage.getItem('monitor.vista')||''}catch(e){}}abrirVista(v||'monitoreo',false)})();
+(function(){let v=location.hash.slice(1);if(!v){try{v=localStorage.getItem('monitor.vista')||''}catch(e){}}abrirVista(v||'inicio',false)})();
 window.addEventListener('hashchange',()=>abrirVista(location.hash.slice(1),false));
 // En el celular los filtros se pliegan (solo queda el periodo)
 (function(){const fil=$('.filters');

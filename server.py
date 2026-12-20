@@ -6786,6 +6786,10 @@ def trabajador_notificaciones():
         except Exception:
             pass
         try:
+            inicio_paso()
+        except Exception:
+            pass
+        try:
             vigilar_fuentes()
             _latido()
         except Exception as e:
@@ -12914,6 +12918,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send({"sitios": list(_FOROS_ESTADO.values()), "tor": FOROS_TOR})
         if u.path == "/api/terceros":
             return self._send(terceros_api())
+        if u.path == "/api/inicio":
+            return self._send(inicio_api())
         if u.path == "/api/inteligencia/attack":
             return self._send(intel_attack_top(qs.get("semanas", ["8"])[0]))
         if u.path == "/api/inteligencia/tema":
@@ -16231,6 +16237,422 @@ def terceros_api():
         out.append({"id": t["id"], "nombre": t["nombre"], "categoria": t["categoria"], "semaforo": sem, "abiertos": len(abiertos), "total_7d": len(l),
                     "lector": bool(t.get("estado")), "estado": est.get(t["id"], {})})
     return {"terceros": out, "incidentes": inc[:50]}
+
+
+
+# ---------------- INICIO: semáforo por entidad, tema, territorio y proveedores (docs/DISENO-INICIO.md) ----------------
+INICIO_GRUPOS = {"Bancos": ["BCP", "Interbank", "BBVA Perú", "Scotiabank Perú", "Banco de la Nación", "Banco Pichincha"],
+                 "Billeteras": ["Yape", "Plin"], "Seguros": ["Interseguro"], "Estado y supervisión": ["SBS", "BCRP"],
+                 "Proveedores monitoreados": ["Italtel Perú"]}
+LUZ_ORDEN = {"na": -2, "nd": -1, "ok": 0, "vig": 1, "ale": 2, "cri": 3}
+LUZ_NOMBRE = {"ok": "Normal", "vig": "Vigilar", "ale": "Alerta", "cri": "Crítico", "nd": "Sin datos", "na": "No aplica"}
+INICIO_DIMS = [("servicios", "Servicios financieros"), ("reputacion", "Reputación"), ("ciber", "Ciberseguridad")]
+INICIO_CASO_LUZ = {"Crítico": "cri", "Grave": "ale", "Medio": "vig"}
+_INICIO = {"t": 0.0, "d": None, "ultimo": None}
+_INICIO_LOCK = threading.Lock()
+
+
+def _grupo_entidad(b):
+    g = (BANCOS.get(b) or {}).get("grupo")
+    if g:
+        return g
+    return next((g for g, l in INICIO_GRUPOS.items() if b in l), "Otras")
+
+
+def _celda(nivel="ok", titulo="Normal", motivo="", enlace=""):
+    return {"nivel": nivel, "titulo": titulo, "motivo": motivo, "enlace": enlace}
+
+
+def _peor(celdas):
+    return max(celdas, key=lambda c: LUZ_ORDEN[c["nivel"]])
+
+
+def _hora(dt):
+    dt = dt if isinstance(dt, datetime) else datetime.fromisoformat(dt)
+    l = dt.astimezone(LIMA)
+    return f"{l:%H:%M}" if l.date() == ahora().astimezone(LIMA).date() else f"{l:%d/%m %H:%M}"
+
+
+def _inicio_conteos(ref, dias=14):
+    """Usuarios distintos por (entidad, día) — día 0 = últimas 24 h —: quejas, críticas (negativo sin queja), por tema
+    del reporte, y notas de prensa negativas. Una sola lectura de la base."""
+    with _db_lock, db() as con:
+        filas = con.execute("SELECT bancos, autor, id, fecha, es_queja, sentimiento, categorias, meta FROM items "
+                            "WHERE oculto = 0 AND fecha >= ? AND fecha <= ?",
+                            (iso(ref - timedelta(days=dias)), iso(ref))).fetchall()
+    c = {}
+    for bancos, autor, iid, fecha, es_q, sent, cats, meta in filas:
+        meta = meta or ""
+        if '"tipo": "post_oficial"' in meta or '"tipo": "oficial"' in meta or '"tipo": "alerta_ciber"' in meta:
+            continue
+        try:
+            d = int((ref - datetime.fromisoformat(fecha)).total_seconds() // 86400)
+        except (TypeError, ValueError):
+            continue
+        if not 0 <= d < dias:
+            continue
+        noticia = '"tipo": "noticia"' in meta
+        a = (autor or iid).lower()
+        for b in json.loads(bancos or "[]"):
+            x = c.setdefault((b, d), {})
+            if noticia:
+                if sent == "negativo":
+                    x.setdefault("prensa", set()).add(iid)
+            elif es_q:
+                x.setdefault("quejas", set()).add(a)
+                for t, cat in TEMAS_REPORTE:
+                    if cat in (cats or ""):
+                        x.setdefault(t, set()).add(a)
+            elif sent == "negativo":
+                x.setdefault("criticas", set()).add(a)
+    return {k: {m: len(v) for m, v in x.items()} for k, x in c.items()}
+
+
+def _inicio_serie(cont, b, medida, dias=14):
+    return [cont.get((b, d), {}).get(medida, 0) for d in range(dias)]  # [hoy, ayer, ...]
+
+
+def _mediana(v):
+    v = sorted(v)
+    return v[len(v) // 2] if v else 0
+
+
+def _inicio_servicios(b, f3, f24, cont, casos, x_caido, ref):
+    if _sin_interrupcion(b):
+        return _celda("na", "No aplica", "supervisor: lo que se dice de la entidad va en Reputación"), {}
+    temas = {}
+    celdas = [_celda(enlace="monitoreo")]
+    ev = evaluar_interrupcion(b, f3, ref)
+    ev24 = evaluar_interrupcion(b, f24, ref)
+    if ev and ev["nivel"] in ("Crítico", "Grave"):
+        celdas.append(_celda("cri" if ev["nivel"] == "Crítico" else "ale",
+                             "Interrupción confirmada" if ev["nivel"] == "Crítico" else "Interrupción probable", ev["texto"], "monitoreo"))
+    elif ev24 and ev24["nivel"] in ("Crítico", "Grave"):
+        celdas.append(_celda("vig", "Hubo interrupción hoy", ev24["texto"], "monitoreo"))
+    temas["Caídas e interrupciones"] = celdas[-1]["nivel"]
+    for nombre, cat, tema in (("Fraudes", "Fraude / seguridad", "Fraude"), ("Incidencias operativas", "Errores operativos", "Errores operativos")):
+        p = evaluar_patron(b, f24, cat, nombre)
+        if p:
+            c = _celda("ale" if p["nivel"] == "Grave" else "vig", f"Patrón de {tema.lower()}", p["texto"] + " en 24 h", "monitoreo")
+            celdas.append(c)
+            temas[tema] = c["nivel"]
+    for k in casos:
+        if k["tema"] in ("Caídas e interrupciones", "Quejas graves", "Pico de quejas") and k["nivel_max"] in INICIO_CASO_LUZ \
+                and ref - datetime.fromisoformat(k["actualizado"] or k["apertura"]) <= timedelta(hours=24):
+            celdas.append(_celda(INICIO_CASO_LUZ[k["nivel_max"]], k["tema"], f"caso {k['id']} abierto, desde {_hora(k['apertura'])}", "casos"))
+            if k["tema"] == "Caídas e interrupciones":
+                temas["Caídas e interrupciones"] = _peor([_celda(temas.get("Caídas e interrupciones", "ok")), celdas[-1]])["nivel"]
+    q = _inicio_serie(cont, b, "quejas", 8)
+    normal = _mediana(q[1:8])
+    if _flecha(q[0], normal) == "↑":
+        doble = q[0] >= 2 * max(normal, 3)
+        celdas.append(_celda("ale" if doble else "vig", "Quejas muy sobre lo normal" if doble else "Quejas sobre lo normal",
+                             f"{q[0]} usuarios en 24 h (normal {normal})", "monitoreo"))
+    peor = _peor(celdas)
+    if peor["nivel"] == "ok" and x_caido:
+        return _celda("nd", "Sin datos", f"X sin datos {x_caido}", "sistema"), temas
+    if peor["nivel"] == "ok":
+        peor = _celda("ok", "Normal", f"{q[0]} usuarios con quejas en 24 h (normal {normal})", "monitoreo")
+    return peor, temas
+
+
+def _inicio_reputacion(b, cont, casos, sin_fuentes, ref):
+    celdas = [_celda(enlace="analisis")]
+    cr = _inicio_serie(cont, b, "criticas", 8)
+    prensa = cont.get((b, 0), {}).get("prensa", 0)
+    normal = _mediana(cr[1:8])
+    alza = _flecha(cr[0], normal) == "↑"
+    if alza:
+        doble = cr[0] >= 2 * max(normal, 3)
+        if doble and prensa >= 3:
+            celdas.append(_celda("cri", "Críticas y prensa negativa", f"{cr[0]} usuarios críticos en 24 h (normal {normal}) y {prensa} notas negativas", "analisis"))
+        else:
+            celdas.append(_celda("ale" if doble else "vig", "Críticas muy sobre lo normal" if doble else "Críticas sobre lo normal",
+                                 f"{cr[0]} usuarios críticos en 24 h (normal {normal})", "analisis"))
+    elif cr[0] > cr[1] > cr[2] and cr[0] > normal and cr[0] >= 5:
+        celdas.append(_celda("vig", "Críticas en alza", f"3 días seguidos subiendo: {cr[2]} → {cr[1]} → {cr[0]}", "analisis"))
+    if prensa >= 5:
+        celdas.append(_celda("vig", "Prensa negativa", f"{prensa} notas negativas en 24 h", "analisis"))
+    for k in casos:
+        if k["tema"] in ("Pico de menciones críticas", "Quejas y riesgo reputacional") \
+                and ref - datetime.fromisoformat(k["actualizado"] or k["apertura"]) <= timedelta(hours=48):
+            celdas.append(_celda("ale", k["tema"], f"caso {k['id']} abierto, desde {_hora(k['apertura'])}", "casos"))
+    peor = _peor(celdas)
+    if peor["nivel"] == "ok":
+        if sin_fuentes:
+            return _celda("nd", "Sin datos", "X y Noticias sin datos", "sistema")
+        return _celda("ok", "Normal", f"{cr[0]} usuarios críticos en 24 h (normal {normal})", "analisis")
+    return peor
+
+
+def _inicio_ciber(b, casos, alertas, abiertos_ids, ref_caido, ref):
+    celdas = [_celda(enlace="ciber")]
+    for k in casos:
+        if not k["tema"].startswith("Ciberseguridad"):
+            continue
+        ult = max([datetime.fromisoformat(k["actualizado"] or k["apertura"])] +
+                  [datetime.fromisoformat(a["fecha"]) for a in alertas if a["caso"] == k["id"]])
+        reciente = ref - ult <= timedelta(days=7)
+        est = k["estado_inc"] or "Reportado"
+        titulo = "Infostealers" if "Infostealers" in k["tema"] else "Incidente"
+        motivo = f"{est.lower()}, caso {k['id']} · última novedad {_hora(ult)}"
+        if "Infostealers" in k["tema"]:
+            celdas.append(_celda("vig", "Credenciales robadas (infostealers)", motivo, "ciber"))
+        elif est in ("Confirmado", "Corroborado", "Ocurriendo", "Afectación operativa"):
+            celdas.append(_celda("cri" if reciente else "ale", f"{titulo} {est.lower()}", motivo, "ciber"))
+        elif est == "Rumor":
+            celdas.append(_celda("vig", "Rumor de incidente", motivo, "ciber"))
+        else:
+            celdas.append(_celda("ale" if reciente else "vig", "Incidente reportado, sin confirmar", motivo, "ciber"))
+    for a in alertas:
+        if a["caso"] in abiertos_ids or (a["caso"] and a["valoracion"] != "repetida"):
+            continue  # ya cuenta por su caso abierto, o su caso está cerrado
+        if a["valoracion"] == "repetida":
+            celdas.append(_celda("vig", "Antecedente repetido", f"listado otra vez el {_hora(a['fecha'])}", "ciber"))
+        elif a["valoracion"] in (None, "", "relevante") and ref - datetime.fromisoformat(a["fecha"]) <= timedelta(days=7):
+            celdas.append(_celda("vig", "Mención en fuentes de ciber", f"sin caso; {_hora(a['fecha'])}", "ciber"))
+    peor = _peor(celdas)
+    if peor["nivel"] == "ok":
+        if ref_caido:
+            return _celda("nd", "Sin datos", f"referentes de ciberseguridad sin datos {ref_caido}", "sistema")
+        return _celda("ok", "Normal", "sin casos ni alertas abiertas", "ciber")
+    return peor
+
+
+def _inicio_historial(con, filas, ref):
+    """Guarda en semaforo_hist solo los cambios de color y devuelve {entidad: {dias7, cambio}}."""
+    con.execute("CREATE TABLE IF NOT EXISTS semaforo_hist (fecha TEXT, entidad TEXT, dimension TEXT, nivel TEXT, titulo TEXT, motivo TEXT)")
+    con.execute("CREATE INDEX IF NOT EXISTS ix_semhist ON semaforo_hist (entidad, dimension, fecha)")
+    ultimo = {(e, d): n for e, d, n in con.execute(
+        "SELECT entidad, dimension, nivel FROM semaforo_hist s WHERE fecha = (SELECT MAX(fecha) FROM semaforo_hist "
+        "WHERE entidad = s.entidad AND dimension = s.dimension)")}
+    for f in filas:
+        for d, _ in INICIO_DIMS:
+            c = f[d]
+            if ultimo.get((f["entidad"], d)) != c["nivel"]:
+                con.execute("INSERT INTO semaforo_hist VALUES (?, ?, ?, ?, ?, ?)",
+                            (iso(ref), f["entidad"], d, c["nivel"], c["titulo"], c["motivo"][:300]))
+    con.execute("DELETE FROM semaforo_hist WHERE fecha < ?", (iso(ref - timedelta(days=90)),))
+    hoy = ref.astimezone(LIMA).replace(hour=0, minute=0, second=0, microsecond=0)
+    inicio = hoy - timedelta(days=6)
+    out = {}
+    for f in filas:
+        e = f["entidad"]
+        filas_h = con.execute("SELECT fecha, dimension, nivel FROM semaforo_hist WHERE entidad = ? AND fecha >= ? ORDER BY fecha",
+                              (e, iso(inicio - timedelta(days=30)))).fetchall()
+        estado, dias, cambio, previo = {}, [], None, {}
+        i = 0
+        for k in range(7):
+            ini, fin = inicio + timedelta(days=k), inicio + timedelta(days=k + 1)
+            while i < len(filas_h) and datetime.fromisoformat(filas_h[i][0]) < ini:
+                estado[filas_h[i][1]] = filas_h[i][2]
+                i += 1
+            vistos = list(estado.values())
+            while i < len(filas_h) and datetime.fromisoformat(filas_h[i][0]) < fin:
+                fh, dim, niv = filas_h[i]
+                if dim in estado and estado[dim] != niv:
+                    cambio = {"fecha": fh, "dimension": dim, "de": estado[dim], "a": niv}
+                estado[dim] = niv
+                vistos.append(niv)
+                i += 1
+            vistos = [v for v in vistos if v not in ("na",)]
+            dias.append(max(vistos, key=lambda v: LUZ_ORDEN[v]) if vistos else None)
+        out[e] = {"dias7": dias, "cambio": cambio}
+    return out
+
+
+def inicio_calcular():
+    ref = ahora()
+    cont = _inicio_conteos(ref)
+    f24 = _filas_reporte(ref - timedelta(hours=24), ref, por="fecha")
+    f3 = [r for r in f24 if datetime.fromisoformat(r["fecha"]) >= ref - timedelta(hours=3)]
+    with _db_lock, db() as con:
+        _tabla_casos(con)
+        con.execute("CREATE TABLE IF NOT EXISTS marcas (clave TEXT PRIMARY KEY, valor TEXT)")
+        casos = [dict(r) for r in con.execute("SELECT * FROM casos WHERE estado = 'abierto'")]
+        caidas = {k.split("|", 1)[1]: v for k, v in con.execute("SELECT clave, valor FROM marcas WHERE clave LIKE 'fuente_caida|%'")}
+        alertas = [dict(r) for r in con.execute(
+            "SELECT id, fecha, entidades, caso, valoracion FROM alertas_ciber WHERE fecha >= ? AND "
+            "COALESCE(valoracion, '') NOT IN ('descartada', 'no_incidente') AND COALESCE(valoracion, '') NOT IN (%s)"
+            % ",".join("?" * len(MOTIVOS_CIBER)), (iso(ref - timedelta(days=30)), *MOTIVOS_CIBER))]
+    desde_txt = lambda n: f"desde {_hora(caidas[n])}" if n in caidas else ""
+    x_caido = desde_txt("X · quejas e interrupciones")
+    sin_rep = bool(x_caido and "Noticias" in caidas)
+    ref_caido = desde_txt("X · cuentas referentes de ciberseguridad")
+    abiertos_ids = {k["id"] for k in casos}
+
+    def de(b, k):
+        partes = [x.strip() for x in (k["entidad"] or "").split(",")]
+        return b in partes or f"({b})" in (k["entidad"] or "")
+
+    filas, temas_ent = [], {}
+    for b in BANCOS:
+        cb = [k for k in casos if de(b, k)]
+        ab = [a for a in alertas if b in json.loads(a["entidades"] or "[]")]
+        serv, temas = _inicio_servicios(b, f3, f24, cont, cb, x_caido, ref)
+        rep = _inicio_reputacion(b, cont, cb, sin_rep, ref)
+        cib = _inicio_ciber(b, cb, ab, abiertos_ids, ref_caido, ref)
+        temas.update({"Ciberseguridad": cib["nivel"], "Reputación": rep["nivel"]})
+        temas_ent[b] = temas
+        filas.append({"entidad": b, "grupo": _grupo_entidad(b), "servicios": serv, "reputacion": rep, "ciber": cib})
+    with _db_lock, db() as con:
+        hist = _inicio_historial(con, filas, ref)
+        fen = [k for k in casos if k["tema"].startswith("FEN")]
+        fen_dias = []
+        hoy = ref.astimezone(LIMA).replace(hour=23, minute=59)
+        for d in range(13, -1, -1):
+            corte = iso(hoy - timedelta(days=d))
+            fen_dias.append(con.execute("SELECT COUNT(*) FROM casos WHERE tema LIKE 'FEN%' AND nivel_max IN ('Medio','Grave','Crítico') "
+                                        "AND apertura <= ? AND (cierre IS NULL OR cierre = '' OR cierre > ?)", (corte, corte)).fetchone()[0])
+        ciber_dias = [0] * 14
+        for (f,) in con.execute("SELECT fecha FROM alertas_ciber WHERE fecha >= ?", (iso(ref - timedelta(days=14)),)):
+            d = int((ref - datetime.fromisoformat(f)).total_seconds() // 86400)
+            if 0 <= d < 14:
+                ciber_dias[13 - d] += 1
+    for f in filas:
+        f.update(hist.get(f["entidad"], {}))
+        f["peor"] = max((f[d]["nivel"] for d, _ in INICIO_DIMS), key=lambda v: LUZ_ORDEN[v])
+
+    # Sistema: el peor de cada dimensión y cuántas entidades están fuera de lo normal
+    sistema = {}
+    for d, nombre in INICIO_DIMS:
+        fuera = [f for f in filas if LUZ_ORDEN[f[d]["nivel"]] > 0]
+        p = _peor([f[d] for f in filas] + [_celda()])
+        sistema[d] = _celda(p["nivel"], LUZ_NOMBRE[p["nivel"]],
+                            f"{len(fuera)} entidad{'es' if len(fuera) != 1 else ''} fuera de lo normal" if fuera else "todas en normal")
+
+    # Por tema
+    def tot(medida):
+        return [sum(cont.get((b, d), {}).get(medida, 0) for b in BANCOS) for d in range(13, -1, -1)]
+    temas = []
+    for nombre, medida, unidad in (("Caídas e interrupciones", "Interrupciones", "usuarios"), ("Fraude", "Fraudes", "usuarios"),
+                                   ("Errores operativos", "Incidencias operativas", "usuarios"), ("Ciberseguridad", None, "alertas"),
+                                   ("Reputación", "criticas", "usuarios críticos")):
+        nv = [temas_ent[b].get(nombre, "ok") for b in BANCOS]
+        afect = [b for b in BANCOS if LUZ_ORDEN[temas_ent[b].get(nombre, "ok")] > 0]
+        temas.append({"tema": nombre, "nivel": max(nv + ["ok"], key=lambda v: LUZ_ORDEN[v]), "entidades": afect,
+                      "n": len(afect), "serie": ciber_dias if medida is None else tot(medida), "unidad": f"{unidad} por día"})
+    fen_act = [k for k in fen if k["nivel_max"] in INICIO_CASO_LUZ]
+    temas.append({"tema": "Lluvias y FEN", "nivel": _peor([_celda(INICIO_CASO_LUZ[k["nivel_max"]]) for k in fen_act] + [_celda()])["nivel"],
+                  "entidades": [], "n": len(fen_act), "serie": fen_dias, "unidad": "provincias con riesgo medio o mayor", "es_fen": True})
+
+    # Por territorio: casos FEN abiertos por departamento (las quejas casi nunca traen lugar)
+    deps = {}
+    for k in fen:
+        u = (k["clave"] or "")[4:6]
+        if not u.isdigit():
+            continue
+        x = deps.setdefault(u, {"u": u, "nivel": "ok", "provincias": [], "leves": 0})
+        luz = INICIO_CASO_LUZ.get(k["nivel_max"])
+        if luz:
+            x["provincias"].append(k["entidad"].split(" (")[0])
+            x["nivel"] = max([x["nivel"], luz], key=lambda v: LUZ_ORDEN[v])
+        else:
+            x["leves"] += 1
+    territorio = []
+    for x in deps.values():
+        partes = []
+        if x["provincias"]:
+            partes.append(f"{len(x['provincias'])} provincia{'s' if len(x['provincias']) != 1 else ''}: {', '.join(sorted(x['provincias'])[:4])}"
+                          + ("…" if len(x["provincias"]) > 4 else ""))
+        if x["leves"]:
+            partes.append(f"{x['leves']} con riesgo leve")
+        territorio.append({"u": x["u"], "nivel": x["nivel"], "motivo": "; ".join(partes)})
+    territorio.sort(key=lambda x: (-LUZ_ORDEN[x["nivel"]], x["u"]))
+
+    # Proveedores clave
+    try:
+        tp = terceros_api()
+    except Exception:
+        tp = {"terceros": [], "incidentes": []}
+    inc_por = {}
+    for i in tp["incidentes"]:
+        if i["estado"] != "resuelto":
+            inc_por.setdefault(i["tercero"], i)
+    proveedores = []
+    for t in tp["terceros"]:
+        nivel = {"rojo": "cri", "amarillo": "vig"}.get(t["semaforo"], "ok")
+        i = inc_por.get(t["id"])
+        motivo = f"{i['titulo'][:110]} · desde {_hora(i['inicio'])}" if i and i.get("inicio") else (i or {}).get("titulo", "")
+        if nivel == "ok" and t["lector"] and t["estado"].get("ok") is False:
+            nivel, motivo = "nd", "su página de estado no responde"
+        proveedores.append({"id": t["id"], "nombre": t["nombre"], "categoria": t["categoria"], "nivel": nivel, "motivo": motivo})
+
+    # Qué atender ahora
+    accion = {("ciber", "cri"): "Pedir el reporte de incidente y el alcance en datos de clientes.",
+              ("ciber", "ale"): "Verificar con la entidad.",
+              ("servicios", "cri"): "Confirmar con la entidad el alcance y la hora de restablecimiento.",
+              ("servicios", "ale"): "Seguir el caso.",
+              ("reputacion", "cri"): "Seguir la cobertura y pedir a la entidad su versión.",
+              ("reputacion", "ale"): "Seguir la cobertura."}
+    atender = []
+    for f in filas:
+        for d, _ in INICIO_DIMS:
+            c = f[d]
+            if c["nivel"] in ("cri", "ale"):
+                atender.append({"nivel": c["nivel"], "titulo": f"{f['entidad']} · {c['titulo'][:1].lower() + c['titulo'][1:]}",
+                                "detalle": c["motivo"], "accion": accion[(d, c["nivel"])], "enlace": c["enlace"]})
+    for p in proveedores:
+        if p["nivel"] == "cri":
+            atender.append({"nivel": "cri", "titulo": f"{p['nombre']} · incidente con efecto crítico", "detalle": p["motivo"],
+                            "accion": "Confirmar qué entidades dependen de él y su plan de contingencia.", "enlace": "casos"})
+    try:
+        for t in intel_api_lista(7, None, 1)["temas"]:
+            if t["relevancia"] == "Actuar":
+                atender.append({"nivel": "ale", "titulo": t["titulo"][:120], "detalle": t.get("sencillo") or "",
+                                "accion": t.get("que_hacer_sencillo") or "", "enlace": "inteligencia", "intel": t["id"]})
+    except Exception as e:
+        print(f"  INICIO: inteligencia no disponible: {type(e).__name__}: {e}", flush=True)
+    atender.sort(key=lambda a: -LUZ_ORDEN[a["nivel"]])
+
+    # Frase y KPI
+    def lista(nivel):
+        return [f for f in filas if f["peor"] == nivel]
+    rojos, naranjas, amarillos = lista("cri"), lista("ale"), lista("vig")
+
+    def quien(f):
+        d = max(INICIO_DIMS, key=lambda x: LUZ_ORDEN[f[x[0]]["nivel"]])
+        return f"{f['entidad']} ({d[1].lower()}: {f[d[0]]['titulo'][:1].lower() + f[d[0]]['titulo'][1:]})"
+    partes = []
+    if rojos:
+        partes.append(f"<b>{len(rojos)} en rojo:</b> " + "; ".join(quien(f) for f in rojos) + ".")
+    if naranjas:
+        partes.append(f"<b>{len(naranjas)} en alerta:</b> " + "; ".join(quien(f) for f in naranjas) + ".")
+    if amarillos:
+        partes.append(f"{len(amarillos)} en vigilancia.")
+    if not (rojos or naranjas):
+        partes.insert(0, "Ninguna entidad en rojo ni en alerta.")
+    fen_t = temas[-1]
+    if LUZ_ORDEN[fen_t["nivel"]] > 0:
+        dep_malos = [x for x in territorio if LUZ_ORDEN[x["nivel"]] > 0]
+        partes.append(f"Lluvias y FEN: {fen_t['n']} provincias con riesgo medio o mayor en {len(dep_malos)} departamentos.")
+    prov_malos = [p for p in proveedores if LUZ_ORDEN[p["nivel"]] > 0]
+    if prov_malos:
+        partes.append("Proveedores con incidentes: " + ", ".join(p["nombre"] for p in prov_malos[:4]) + ".")
+    fuentes = [{"nombre": n, "ok": n not in caidas, "desde": caidas.get(n)} for n, *_ in FUENTES_CRITICAS]
+    kpis = {"rojo": len(rojos), "alerta": len(naranjas), "vigilancia": len(amarillos),
+            "casos": len([k for k in casos if not k["tema"].startswith("FEN")]), "fen": len(fen),
+            "fuentes_ok": sum(f["ok"] for f in fuentes), "fuentes": len(fuentes)}
+    grupos = list(INICIO_GRUPOS) + sorted({f["grupo"] for f in filas} - set(INICIO_GRUPOS))
+    return {"generado": iso(ref), "frase": " ".join(partes), "kpis": kpis, "fuentes": fuentes, "sistema": sistema,
+            "grupos": grupos, "matriz": filas, "atender": atender[:6], "temas": temas, "territorio": territorio,
+            "proveedores": proveedores, "luz": LUZ_NOMBRE}
+
+
+def inicio_api(forzar=False):
+    with _INICIO_LOCK:
+        if forzar or not _INICIO["d"] or time.time() - _INICIO["t"] > 120:
+            _INICIO["d"], _INICIO["t"] = inicio_calcular(), time.time()
+        return _INICIO["d"]
+
+
+def inicio_paso():
+    """Cada 5 min, aunque nadie mire el panel, para que el historial de 7 días no tenga huecos."""
+    if time.time() - _INICIO["t"] >= 300:
+        try:
+            inicio_api(forzar=True)
+        except Exception as e:
+            print(f"  INICIO: {type(e).__name__}: {e}", flush=True)
 
 
 _TERC_RELOJ = {"estado": 0.0, "prensa": 0.0, "i": 0}

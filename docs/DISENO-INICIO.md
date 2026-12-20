@@ -1,5 +1,7 @@
 # Pantalla INICIO: diseño (20/12/2026)
 
+> **Implementada el 20/12/2026** (`inicio_calcular` / `/api/inicio` en server.py; pestaña 🏠 Inicio en index.html). Diferencias con este diseño en la v1: el territorio usa solo casos FEN; «Cobros y comisiones» no está como tema (no hay categoría); la caché es de 2 min y el historial se escribe cada 5 min.
+
 Maqueta: `docs/maqueta-inicio.html`. Para verla con el mapa, sírvela junto a `static/geo/departamentos.json`. Sus datos son ilustrativos.
 
 ## 1. Propósito
