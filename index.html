@@ -205,28 +205,32 @@ body.lector .solo-admin,body.lector #fuentes button,body.lector .hist-card{displ
 :root{--s-ok:#0aac23;--s-vig:#fbb315;--s-ale:#f18a59;--s-cri:#dc3c3d;--s-nd:#b9b8b3}
 body[data-vista="inicio"] [data-vistas]:not([data-vistas~="inicio"]),body[data-vista="inicio"] .grid{display:none}
 #sec-inicio{display:grid;gap:14px}
+body:not([data-vista="inicio"]) #sec-inicio{display:none}
 #sec-inicio h2{font-size:14px;margin:0 0 10px;display:flex;justify-content:space-between;align-items:baseline;gap:8px}
-.ini-ver{display:grid;grid-template-columns:1fr auto;gap:16px;align-items:center}
-.ini-frase{font-size:17px;line-height:1.4}
+.ini-ver{display:grid;gap:10px}
+.ini-frase{font-size:15px;line-height:1.5}.ini-frase b{font-weight:600}.ini-frase>div{display:flex;gap:8px;align-items:center;margin:3px 0}
 .ini-kpis{display:flex;gap:8px;flex-wrap:wrap}
+.ini-per{display:inline-flex;gap:4px;align-items:center;flex-wrap:wrap;text-transform:none;letter-spacing:0;font-weight:400}
+.ini-per button{font-size:12px;padding:4px 10px;border-radius:999px}.ini-per button[aria-pressed="true"]{background:var(--acc);color:#fff;border-color:var(--acc)}
+.ini-per input{font-size:12px;padding:3px 6px}.ini-per input.on{outline:2px solid var(--acc)}
 .ini-kpi{background:var(--chip);border-radius:8px;padding:8px 12px;min-width:96px}.ini-kpi b{display:block;font-size:22px;line-height:1.1}
 .ini-fuentes{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
 .ini-fuente{font-size:11px;padding:2px 8px;border-radius:999px;background:var(--chip);color:var(--ink2)}.ini-fuente.mal{color:var(--s-cri);font-weight:600}
-.ini-f2{display:grid;grid-template-columns:minmax(0,2.2fr) minmax(280px,1fr);gap:14px}
+.ini-f2{display:grid;grid-template-columns:minmax(0,1.9fr) minmax(300px,1fr);gap:14px;align-items:start}
 .ini-f3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
-@media (max-width:1100px){.ini-f2,.ini-f3,.ini-ver{grid-template-columns:1fr}}
+@media (max-width:1280px){.ini-f2{grid-template-columns:1fr}}@media (max-width:1100px){.ini-f3{grid-template-columns:1fr}}
 .ini-tabla{overflow-x:auto}
-#sec-inicio table{width:100%;border-collapse:collapse}
+#sec-inicio table{width:100%;border-collapse:collapse;table-layout:fixed}#sec-inicio th:first-child{width:24%}#sec-inicio th:last-child{width:76px}
 #sec-inicio th{font-size:11px;font-weight:600;color:var(--muted);text-align:left;padding:4px 6px;text-transform:uppercase;letter-spacing:.03em}
 #sec-inicio td{padding:5px 6px;border-top:1px solid var(--line);vertical-align:middle}
 #sec-inicio tr.g td{border-top:none;padding-top:10px;font-size:11px;color:var(--muted);font-weight:600;text-transform:uppercase;letter-spacing:.03em}
 #sec-inicio tr.sis td{background:var(--chip);font-weight:600}
-.ini-ent{font-weight:600;white-space:nowrap}
+.ini-ent{font-weight:600}
 .ini-sem{display:flex;align-items:flex-start;gap:7px;min-width:0;cursor:pointer;border-radius:6px;padding:3px 4px}
 .ini-sem:hover{background:var(--chip)}
 .luz{flex:none;width:22px;height:22px;border-radius:50%;display:grid;place-items:center;color:#fff;font-size:12px;font-weight:700;margin-top:1px}
 .luz.ok{background:var(--s-ok)}.luz.vig{background:var(--s-vig);color:#3a2a00}.luz.ale{background:var(--s-ale);color:#3a1600}.luz.cri{background:var(--s-cri)}.luz.nd{background:var(--s-nd);color:#222}.luz.na{background:transparent;color:var(--muted);border:1px dashed var(--line)}
-.ini-sem .n{font-size:12px;font-weight:600}.ini-sem .m{font-size:11.5px;color:var(--ink2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:170px}
+.ini-sem .n{font-size:12px;font-weight:600}.ini-sem .m{font-size:11.5px;color:var(--ink2);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .ini-hist{display:flex;gap:2px}.ini-hist i{width:8px;height:14px;border-radius:2px;display:block;background:var(--line)}
 .ini-hist i.ok{background:var(--s-ok)}.ini-hist i.vig{background:var(--s-vig)}.ini-hist i.ale{background:var(--s-ale)}.ini-hist i.cri{background:var(--s-cri)}.ini-hist i.nd{background:var(--s-nd)}
 .ini-cambio{font-size:11px;color:var(--muted);white-space:nowrap;font-weight:400}
@@ -274,15 +278,16 @@ body[data-vista="inicio"] [data-vistas]:not([data-vistas~="inicio"]),body[data-v
   </nav>
   <div data-vistas="inicio" id="sec-inicio">
     <section class="card ini-ver">
-      <div><h2 style="justify-content:flex-start">¿Qué está pasando ahora? <span class="sub" id="ini-hora" style="font-weight:400"></span></h2>
-        <div class="ini-frase" id="ini-frase">Cargando…</div><div class="ini-fuentes" id="ini-fuentes"></div></div>
-      <div class="ini-kpis" id="ini-kpis"></div>
+      <div><h2 style="flex-wrap:wrap"><span><span id="ini-titulo">¿Qué está pasando ahora?</span> <span class="sub" id="ini-hora" style="font-weight:400;text-transform:none;letter-spacing:0"></span></span>
+          <span class="ini-per" id="ini-per" role="group" aria-label="Periodo"><button data-p="hoy" aria-pressed="true">Hoy</button><button data-p="24h">24 h</button><button data-p="ayer">Ayer</button><button data-p="7d">7 días</button><input type="date" id="ini-fecha" title="Ver un día específico" aria-label="Día específico"></span></h2>
+        <div class="ini-kpis" id="ini-kpis"></div></div>
+      <div class="ini-frase" id="ini-frase">Cargando…</div><div class="ini-fuentes" id="ini-fuentes"></div>
     </section>
     <div class="ini-f2">
-      <section class="card"><h2>Semáforo por entidad <span class="sub">últimas 24 h · clic para ver el detalle</span></h2>
+      <section class="card"><h2>Semáforo por entidad <span class="sub"><span id="ini-per2">hoy</span> · clic para ver el detalle</span></h2>
         <div class="ini-tabla"><table><thead><tr><th>Entidad</th><th>Servicios financieros</th><th>Reputación</th><th>Ciberseguridad</th><th>7 días</th></tr></thead><tbody id="ini-matriz"></tbody></table></div>
         <div class="ini-ley" id="ini-ley"></div></section>
-      <section class="card"><h2>Qué atender ahora <span class="sub">ordenado por gravedad</span></h2><div class="ini-at" id="ini-atender"></div></section>
+      <section class="card"><h2><span id="ini-at-t">Qué atender ahora</span> <span class="sub">ordenado por gravedad</span></h2><div class="ini-at" id="ini-atender"></div></section>
     </div>
     <div class="ini-f3">
       <section class="card"><h2>Por tema <span class="sub">14 días</span></h2><div id="ini-temas"></div></section>
@@ -1349,15 +1354,28 @@ const luzH=k=>`<span class="luz ${k}" role="img" aria-label="${LUZ[k][1]}">${LUZ
 let INI_GEO=null,INI_T=0;
 const DIM_NOM={servicios:'servicios',reputacion:'reputación',ciber:'ciber'};
 function iniHora(s){const d=new Date(s),h=new Date();return d.toDateString()===h.toDateString()?d.toLocaleTimeString('es-PE',{hour:'2-digit',minute:'2-digit'}):d.toLocaleString('es-PE',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}
+let INI_P={periodo:'hoy',fecha:''};  // por defecto hoy; no se guarda: al volver a entrar se abre en hoy
+document.querySelectorAll('#ini-per button').forEach(b=>b.onclick=()=>{INI_P={periodo:b.dataset.p,fecha:''};$('#ini-fecha').value='';cargarInicio(true)});
+$('#ini-fecha').max=new Date().toLocaleDateString('en-CA',{timeZone:'America/Lima'});
+$('#ini-fecha').onchange=e=>{const v=e.target.value;INI_P=v?{periodo:'fecha',fecha:v}:{periodo:'hoy',fecha:''};cargarInicio(true)};
 async function cargarInicio(forzar){
   if(!forzar&&Date.now()-INI_T<55000)return;INI_T=Date.now();
-  let D;try{D=await fetch('/api/inicio').then(r=>r.json())}catch(e){$('#ini-frase').textContent='No se pudo cargar el resumen: '+e;return}
-  $('#ini-hora').textContent='al '+iniHora(D.generado)+' · se recalcula cada 2 min';
-  $('#ini-frase').innerHTML=D.frase; // HTML armado en el servidor solo con nombres de entidades y textos de reglas
+  const IP={...INI_P};
+  document.querySelectorAll('#ini-per button').forEach(b=>b.setAttribute('aria-pressed',IP.periodo===b.dataset.p?'true':'false'));
+  $('#ini-fecha').classList.toggle('on',IP.periodo==='fecha');
+  let D;try{D=await fetch('/api/inicio?periodo='+encodeURIComponent(IP.periodo)+(IP.fecha?'&fecha='+encodeURIComponent(IP.fecha):'')).then(r=>r.json())}catch(e){$('#ini-frase').textContent='No se pudo cargar el resumen: '+e;return}
+  if(IP.periodo!==INI_P.periodo||IP.fecha!==INI_P.fecha)return;  // el usuario cambió de periodo mientras cargaba
+  const hoy=D.periodo==='hoy';
+  $('#ini-titulo').textContent=hoy?'¿Qué está pasando ahora?':'¿Qué pasó '+D.per+'?';
+  $('#ini-per2').textContent=D.per;$('#ini-at-t').textContent=D.en_vivo?'Qué atender ahora':'Qué hubo que atender';
+  $('#ini-hora').textContent=D.en_vivo?'al '+iniHora(D.generado)+' · se recalcula cada 2 min':'día completo · proveedores: solo incidentes registrados';
+  {const por=n=>D.matriz.filter(f=>f.peor===n).map(f=>esc(f.entidad));const r=por('cri'),a=por('ale'),v=por('vig');
+    $('#ini-frase').innerHTML=(r.length||a.length||v.length)?[[r,'cri','En rojo'],[a,'ale','En alerta'],[v,'vig','En vigilancia']].filter(x=>x[0].length).map(([l,k,t])=>`<div>${luzH(k)} <b>${t}:</b> ${l.join(', ')}</div>`).join('')
+      :`<div>${luzH('ok')} <b>Todo normal</b> en las entidades monitoreadas.</div>`}
   const k=D.kpis;
-  $('#ini-kpis').innerHTML=[[k.rojo,'en rojo'],[k.alerta,'en alerta'],[k.vigilancia,'en vigilancia'],[k.casos,'casos abiertos'],[k.fen,'provincias FEN'],[k.fuentes_ok+'/'+k.fuentes,'fuentes al día']]
+  $('#ini-kpis').innerHTML=[[k.rojo,'en rojo'],[k.alerta,'en alerta'],[k.vigilancia,'en vigilancia'],[k.casos,D.en_vivo?'casos abiertos':'casos vigentes'],[k.fen,'provincias FEN'],...(D.en_vivo?[[k.fuentes_ok+'/'+k.fuentes,'fuentes al día']]:[])]
     .map(([v,t])=>`<div class="ini-kpi"><b>${esc(v)}</b><span class="sub">${t}</span></div>`).join('');
-  $('#ini-fuentes').innerHTML=D.fuentes.map(f=>`<span class="ini-fuente${f.ok?'':' mal'}" title="${f.ok?'Al día':'Sin datos desde '+esc(iniHora(f.desde))}">${f.ok?'●':'○'} ${esc(f.nombre)}${f.ok?'':' · caída'}</span>`).join('');
+  $('#ini-fuentes').hidden=!D.en_vivo;$('#ini-fuentes').innerHTML=D.fuentes.map(f=>`<span class="ini-fuente${f.ok?'':' mal'}" title="${f.ok?'Al día':'Sin datos desde '+esc(iniHora(f.desde))}">${f.ok?'●':'○'} ${esc(f.nombre)}${f.ok?'':' · caída'}</span>`).join('');
   const celda=(c,enl)=>`<div class="ini-sem" data-enlace="${esc(c.enlace||enl||'')}" title="${esc(LUZ[c.nivel][1]+': '+c.titulo+(c.motivo?' — '+c.motivo:''))}">${luzH(c.nivel)}<div style="min-width:0"><div class="n">${esc(c.titulo)}</div>${c.motivo&&c.nivel!=='ok'?`<div class="m">${esc(c.motivo)}</div>`:''}</div></div>`;
   const dims=['servicios','reputacion','ciber'];
   let h=`<tr class="sis"><td class="ini-ent">Sistema</td>${dims.map(d=>`<td>${celda(D.sistema[d])}</td>`).join('')}<td></td></tr>`;
@@ -1365,9 +1383,11 @@ async function cargarInicio(forzar){
   for(const g of D.grupos){
     const ents=D.matriz.filter(f=>f.grupo===g).sort((a,b)=>LUZ_ORD.indexOf(a.peor)-LUZ_ORD.indexOf(b.peor));
     if(!ents.length)continue;
+    const norm=ents.filter(f=>dims.every(d=>['ok','na'].includes(f[d].nivel))&&!(D.en_vivo&&f.cambio)),otros=ents.filter(f=>!norm.includes(f));
     h+=`<tr class="g"><td colspan="5">${esc(g)}</td></tr>`;
-    for(const f of ents){
-      const c=f.cambio,sube=c&&(['na','nd','ok','vig','ale','cri'].indexOf(c.a)>['na','nd','ok','vig','ale','cri'].indexOf(c.de));
+    if(norm.length)h+=`<tr><td colspan="5"><div class="ini-verdes">${luzH('ok')} <span>${otros.length?'Normal':'Todas normales'}: ${esc(norm.map(f=>f.entidad).join(', '))}</span></div></td></tr>`;
+    for(const f of otros){
+      const c=D.en_vivo?f.cambio:null,sube=c&&(['na','nd','ok','vig','ale','cri'].indexOf(c.a)>['na','nd','ok','vig','ale','cri'].indexOf(c.de));
       const cam=c?`<div class="ini-cambio">${sube?'↑':'↓'} ${DIM_NOM[c.dimension]} a ${LUZ[c.a][1].toLowerCase()} ${esc(iniHora(c.fecha))}</div>`:'';
       h+=`<tr><td class="ini-ent">${esc(f.entidad)}${cam}</td>${dims.map(d=>`<td>${celda(f[d])}</td>`).join('')}
         <td><div class="ini-hist">${(f.dias7||[]).map((x,i)=>`<i class="${x||''}" title="${dias[i]}: ${x?LUZ[x][1]:'sin registro'}"></i>`).join('')}</div></td></tr>`;
@@ -1401,7 +1421,7 @@ async function cargarInicio(forzar){
 document.addEventListener('click',e=>{const el=e.target.closest('#sec-inicio [data-enlace]');if(!el||!el.dataset.enlace)return;
   if(el.dataset.intel){abrirVista('inteligencia');setTimeout(()=>abrirTemaIntel(el.dataset.intel),300)}else abrirVista(el.dataset.enlace);window.scrollTo({top:0})});
 $('#ini-mapa').addEventListener('click',()=>abrirVista('fen'));
-setInterval(()=>{if(VISTA==='inicio'&&!document.hidden)cargarInicio()},60000);
+setInterval(()=>{if(VISTA==='inicio'&&!document.hidden&&INI_P.periodo!=='ayer'&&INI_P.periodo!=='fecha')cargarInicio()},60000);
 function abrirVista(v,guardar=true){if(!['inicio','monitoreo','ciber','inteligencia','analisis','fen','casos','sistema'].includes(v))v='inicio';VISTA=v;document.body.dataset.vista=v;
   document.querySelectorAll('.vistas [role=tab]').forEach(b=>b.setAttribute('aria-selected',b.dataset.vista===v?'true':'false'));
   if(guardar){try{localStorage.setItem('monitor.vista',v)}catch(e){}history.replaceState(null,'',v==='inicio'?location.pathname:'#'+v)}

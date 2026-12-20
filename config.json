@@ -549,16 +549,8 @@
   },
   "nitter": {
     "_nota": "X sin clave vía Nitter. Las consultas se reparten entre las instancias sanas (activo-activo) y saltan a otra si una falla. Lista actualizada de instancias: https://status.d420.de",
-    "instancias": [
-      "https://nitter.kareem.one",
-      "https://nitter.meowing.monster",
-      "https://nitter.jaydenha.uk",
-      "https://nitter.netbub.com",
-      "https://shitter.thepixora.com",
-      "https://nitter.pp.ua",
-      "https://nitter.tiekoetter.com",
-      "https://nitter.click"
-    ],
+    "instancias": [],
+    "instancias_cuentas": ["https://teapawt.org", "https://teapawt.net", "https://ruf.st", "https://xcopy.uk"],
     "paginas_tiempo_real": 1,
     "paginas_historico": 40,
     "pausa_seg": 3,
