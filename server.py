@@ -8576,6 +8576,10 @@ def _ia_post(p, ruta, cuerpo=None, timeout=240):
          "User-Agent": "monitor-banca-peru/1.0 (+https://monitor-banca-peru-production.up.railway.app)"}
     if clave:
         h["Authorization"] = f"Bearer {clave}"
+    if cuerpo and ruta == "/chat/completions" and p.get("sin_razonar"):
+        # 20/12/2026: los modelos de NVIDIA que razonan gastaban los 6.000 tokens pensando y no llegaban al JSON
+        # («respuesta sin JSON válido»). Sin razonar, qwen4-35b clasificó 45/45 (queja 89 %, sentimiento 87 %) en ~28 s por lote.
+        cuerpo = {**cuerpo, "chat_template_kwargs": {"enable_thinking": False}}
     req = urllib.request.Request(_ia_url(p) + ruta, data=json.dumps(cuerpo).encode() if cuerpo else None, headers=h)
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return json.load(r)
