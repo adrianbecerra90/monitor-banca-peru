@@ -8601,7 +8601,12 @@ def _ia_modelos(p):
     """Modelos a probar, en orden: el principal y luego los alternativos que la cuenta tenga disponibles."""
     todos = [m for m in [p.get("modelo")] + [m for m in p.get("modelos_alternativos", []) if m != p.get("modelo")]
              if m and m not in _MODELOS_RETIRADOS]
-    candidatos = [m for m in todos if _MODELOS_EN_ESPERA.get((p.get("nombre"), m), 0) < time.time()] or todos or [p.get("modelo")]
+    if not todos:
+        todos = [p.get("modelo")]
+    # todos en espera (p. ej. sin cupo del día en ninguno): lista vacía, y quien llama espera en vez de reintentar en bucle
+    candidatos = [m for m in todos if _MODELOS_EN_ESPERA.get((p.get("nombre"), m), 0) < time.time()]
+    if not candidatos:
+        return []
     try:
         disponibles = {m["id"] for m in _ia_post(p, "/models", timeout=20).get("data", [])}
         if disponibles:
@@ -9097,8 +9102,17 @@ def trabajador_ia(k):
             continue
         lote = lote or p.get("lote", 20)
         try:
-            if modelos is None or time.time() > revisar_principal:
+            if not modelos or time.time() > revisar_principal:
                 modelos, idx_modelo, revisar_principal = _ia_modelos(p), 0, time.time() + 1800
+            if not modelos:  # todos sus modelos en espera: no se insiste hasta que venza la primera espera
+                vence = min(t for (n, _), t in _MODELOS_EN_ESPERA.items() if n == nombre) if any(
+                    n == nombre for n, _ in _MODELOS_EN_ESPERA) else time.time() + 600
+                _salud("IA", nombre)["msg"] = (f"Todos sus modelos en espera (caídos o sin cupo) hasta las "
+                                              f"{datetime.fromtimestamp(vence, LIMA):%H:%M}")
+                est.update(activo=False)
+                time.sleep(max(60, min(900, vence - time.time())))
+                modelos = None
+                continue
             modelo = modelos[idx_modelo % len(modelos)]
             with _db_lock, db() as con:
                 candidatas = con.execute(f"SELECT rowid, id, fuente, bancos, texto, meta FROM items WHERE {SIN_IA} "
@@ -15233,7 +15247,10 @@ def _intel_llamar_ia(mensajes, max_tokens=600):
     for p in _ia_proveedores():
         if _ia_falta_clave(p):
             continue
-        modelo = _ia_modelos(p)[0]
+        modelos_p = _ia_modelos(p)
+        if not modelos_p:
+            continue
+        modelo = modelos_p[0]
         try:
             resp = _ia_post(p, "/chat/completions", {"model": modelo, "temperature": 0, "max_tokens": max_tokens, "messages": mensajes}, timeout=90)
             txt = re.sub(r"<think>.*?</think>", "", resp["choices"][0]["message"].get("content") or "", flags=re.S)

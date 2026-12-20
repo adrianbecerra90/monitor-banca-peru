@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><title>Maqueta · INICIO</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{--bg:#f4f4f2;--surface:#fcfcfb;--ink:#0b0b0b;--ink2:#52514e;--muted:#7a7974;--line:#e3e2de;--chip:#efeeea;--acc:#2a6fdb;
+ --ok:#0aac23;--vig:#fbb315;--ale:#f18a59;--cri:#dc3c3d;--nd:#b9b8b3}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+.aviso{background:#fff6d6;border-bottom:1px solid #ecd98c;padding:6px 20px;font-size:12px;color:#5a4a00}
+header{display:flex;gap:12px;align-items:baseline;justify-content:space-between;padding:12px 20px;background:var(--surface);border-bottom:1px solid var(--line)}
+header h1{font-size:17px;margin:0}.sub{color:var(--muted);font-size:12px}
+.tabs{display:flex;gap:4px;padding:0 20px;background:var(--surface);border-bottom:1px solid var(--line)}
+.tabs span{padding:8px 12px;font-size:13px;color:var(--ink2)}.tabs .on{border-bottom:2px solid var(--ink);color:var(--ink);font-weight:600}
+main{padding:14px 20px;display:grid;gap:14px}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:14px}
+.card h2{font-size:14px;margin:0 0 10px;display:flex;justify-content:space-between;align-items:baseline}
+.veredicto{display:grid;grid-template-columns:1fr auto;gap:16px;align-items:center}
+.veredicto .frase{font-size:18px;line-height:1.35}
+.kpis{display:flex;gap:10px;flex-wrap:wrap}
+.kpi{background:var(--chip);border-radius:8px;padding:8px 12px;min-width:104px}.kpi b{display:block;font-size:22px;line-height:1.1}
+.fuentes{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.fuente{font-size:11px;padding:2px 8px;border-radius:999px;background:var(--chip);color:var(--ink2)}
+.fila2{display:grid;grid-template-columns:minmax(0,2.2fr) minmax(280px,1fr);gap:14px}
+.fila3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+@media (max-width:1100px){.fila2,.fila3{grid-template-columns:1fr}}
+table{width:100%;border-collapse:collapse}
+th{font-size:11px;font-weight:600;color:var(--muted);text-align:left;padding:4px 6px;text-transform:uppercase;letter-spacing:.03em}
+td{padding:5px 6px;border-top:1px solid var(--line);vertical-align:middle}
+tr.grupo td{border-top:none;padding-top:10px;font-size:11px;color:var(--muted);font-weight:600;text-transform:uppercase;letter-spacing:.03em}
+tr.sistema td{background:var(--chip);font-weight:600}
+.ent{font-weight:600;white-space:nowrap}
+.sem{display:flex;align-items:flex-start;gap:7px;min-width:0;cursor:pointer;border-radius:6px;padding:3px 4px}
+.sem:hover{background:var(--chip)}
+.luz{flex:none;width:22px;height:22px;border-radius:50%;display:grid;place-items:center;color:#fff;font-size:12px;font-weight:700;margin-top:1px}
+.luz.ok{background:var(--ok)}.luz.vig{background:var(--vig);color:#3a2a00}.luz.ale{background:var(--ale);color:#3a1600}.luz.cri{background:var(--cri)}.luz.nd{background:var(--nd)}.luz.na{background:transparent;color:var(--muted);border:1px dashed var(--line)}
+.sem .t{min-width:0}.sem .n{font-size:12px;font-weight:600}.sem .m{font-size:11.5px;color:var(--ink2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:175px}
+.hist{display:flex;gap:2px}.hist i{width:8px;height:14px;border-radius:2px;display:block}
+.ok{--c:var(--ok)}.vig{--c:var(--vig)}.ale{--c:var(--ale)}.cri{--c:var(--cri)}.nd{--c:var(--nd)}
+.hist i{background:var(--c)}
+.cambio{font-size:11px;color:var(--muted);white-space:nowrap}
+.atender{display:grid;gap:8px}
+.item{display:grid;grid-template-columns:22px 1fr;gap:8px;padding:8px;border:1px solid var(--line);border-radius:8px}
+.item .q{font-weight:600;font-size:13px}.item .a{font-size:12px;color:var(--ink2)}.item .a b{color:var(--ink)}
+.tema{display:grid;grid-template-columns:24px 1fr 110px 40px;gap:8px;align-items:center;padding:6px 0;border-top:1px solid var(--line)}
+.tema .num{text-align:right;font-variant-numeric:tabular-nums;font-weight:600}
+.prov-grupo{font-size:11px;color:var(--muted);font-weight:600;text-transform:uppercase;letter-spacing:.03em;margin:10px 0 4px}
+.prov{display:flex;gap:8px;align-items:flex-start;padding:4px 0}
+.prov .m{font-size:11.5px;color:var(--ink2)}
+.verdes{font-size:12px;color:var(--ink2);padding:4px 0;display:flex;gap:8px;align-items:center}
+.leyenda{display:flex;gap:12px;flex-wrap:wrap;font-size:11.5px;color:var(--ink2);margin-top:6px}
+.leyenda span{display:flex;gap:5px;align-items:center}.leyenda .luz{width:16px;height:16px;font-size:10px}
+svg path.dep{stroke:var(--surface);stroke-width:1}
+svg path.dep:hover{stroke:var(--ink);stroke-width:1.5}
+.mapa-wrap{display:grid;grid-template-columns:1fr 150px;gap:8px;align-items:start}
+.lista-dep div{font-size:12px;padding:3px 0;display:flex;gap:6px;align-items:center}
+</style></head>
+<body>
+<div class="aviso"><b>Maqueta con datos ilustrativos</b> (basados en los casos abiertos del 20/12/2026). No es la pantalla final ni datos en vivo.</div>
+<header><h1>Monitor de banca · Perú</h1><span class="sub">actualizado 13:45 · se recalcula cada 5 min</span></header>
+<div class="tabs"><span class="on">🏠 INICIO</span><span>Monitoreo</span><span>🛡️ Ciberseguridad</span><span>🔎 Inteligencia</span><span>Análisis</span><span>🌧️ FEN y lluvias</span><span>📁 Casos</span><span>Sistema</span></div>
+<main>
+  <section class="card veredicto">
+    <div><h2 style="margin:0 0 6px">¿Qué está pasando ahora? <span class="sub" style="font-weight:400">20/12 · 13:45</span></h2><div class="frase" id="frase"></div><div class="fuentes" id="fuentes"></div></div>
+    <div class="kpis" id="kpis"></div>
+  </section>
+  <div class="fila2">
+    <section class="card"><h2>Semáforo por entidad <span class="sub">peor estado de las últimas 24 h · clic para ver el detalle</span></h2>
+      <table><thead><tr><th>Entidad</th><th>Servicios financieros</th><th>Reputación</th><th>Ciberseguridad</th><th>7 días</th></tr></thead><tbody id="matriz"></tbody></table>
+      <div class="leyenda" id="leyenda"></div></section>
+    <section class="card"><h2>Qué atender ahora <span class="sub">ordenado por gravedad</span></h2><div class="atender" id="atender"></div></section>
+  </div>
+  <div class="fila3">
+    <section class="card"><h2>Por tema <span class="sub">entidades afectadas · 14 días</span></h2><div id="temas"></div></section>
+    <section class="card"><h2>Por territorio <span class="sub">riesgo por departamento</span></h2>
+      <div class="mapa-wrap"><svg id="mapa" viewBox="0 0 300 400" role="img" aria-label="Mapa del Perú por departamento"></svg><div class="lista-dep" id="lista-dep"></div></div>
+      <div class="sub" style="margin-top:6px">Fuente: casos FEN, lluvias y hechos con lugar. Las quejas casi nunca traen ubicación.</div></section>
+    <section class="card"><h2>Proveedores clave <span class="sub">del sistema financiero</span></h2><div id="proveedores"></div></section>
+  </div>
+</main>
+<script>
+const N={ok:['✓','Normal'],vig:['!','Vigilar'],ale:['!!','Alerta'],cri:['✕','Crítico'],nd:['?','Sin datos'],na:['–','No aplica']};
+const ORD=['cri','ale','vig','ok','nd','na'];
+const luz=(k)=>`<span class="luz ${k}" aria-label="${N[k][1]}">${N[k][0]}</span>`;
+const D={
+ frase:'<b>1 entidad en rojo:</b> Banco de la Nación (ciberataque a Págalo.pe, corroborado). <b>1 en alerta:</b> Scotiabank (posible filtración). 6 en vigilancia. Lluvias en Apurímac con agencias en zona de riesgo.',
+ kpis:[['1','en rojo'],['1','en alerta'],['6','en vigilancia'],['17','casos abiertos'],['9/10','fuentes al día']],
+ fuentes:[['X','ok'],['Noticias','ok'],['Facebook','ok'],['TikTok','ok'],['IA','ok'],['Inteligencia','ok'],['FEN','ok'],['YouTube','ok'],['LinkedIn','ok'],['Instagram','nd']],
+ grupos:[
+  ['Bancos',[
+   ['Banco de la Nación',['ale','Quejas graves','31 usuarios en 24 h (normal 8)'],['ale','Críticas 2,4× lo normal','prensa nacional: 6 notas'],['cri','Ciberataque a Págalo.pe','corroborado · desde 18/12'],'vig vig ale cri cri ale ale','↑ ciber a rojo el 18/12'],
+   ['BCP',['vig','Intermitencia en la app','10:40, quejas bajando'],['ok','Normal',''],['ok','Normal',''],'ok ok ok ok vig ok vig','↑ servicios a amarillo 10:40'],
+   ['Interbank',['ok','Normal',''],['vig','Críticas en alza','3 días seguidos sobre lo normal'],['ok','Normal',''],'ok ok ok vig vig vig vig',''],
+   ['BBVA Perú',['ok','Normal',''],['ok','Normal',''],['ok','Normal',''],'ok ok ok ok ok ok ok',''],
+   ['Scotiabank Perú',['ok','Normal',''],['ok','Normal',''],['ale','Listado en sitio de filtración','sin confirmar · 20/12 08:12'],'ok ok ok ok ok ok ale','↑ ciber a naranja 08:12'],
+   ['Banco Pichincha',['ok','Normal',''],['ok','Normal',''],['ok','Normal',''],'ok ok ok ok ok ok ok','']]],
+  ['Billeteras',[
+   ['Yape',['vig','Intermitencia','11:05, 14 usuarios'],['ok','Normal',''],['ok','Normal',''],'ok ok ok ok ok ok vig',''],
+   ['Plin',['vig','Intermitencia','11:10, en la red de Interbank'],['ok','Normal',''],['ok','Normal',''],'ok ok ok ok ok ok vig','']]],
+  ['Seguros',[
+   ['Interseguro',['ok','Normal',''],['ok','Normal',''],['vig','Antecedente de filtración','listado del 13/10, repetido 19/12'],'ok ok ok ok ok vig vig','']]],
+  ['Estado y supervisión',[
+   ['SBS',['na','No aplica','supervisor'],['vig','Críticas sobre lo normal','reclamos por fintech no supervisadas'],['ok','Normal',''],'vig vig vig vig ok vig vig',''],
+   ['BCRP',['na','No aplica',''],['ok','Normal',''],['ok','Normal',''],'ok ok ok ok ok ok ok','']]],
+  ['Proveedores monitoreados',[
+   ['Italtel Perú',['ok','Normal',''],['ok','Normal',''],['ok','Normal',''],'ok ok ok ok ok ok ok','']]]],
+ atender:[
+  ['cri','Banco de la Nación · ciberataque a Págalo.pe','Corroborado por 3 fuentes. <b>Pedir el reporte de incidente</b> y el alcance en datos de clientes.'],
+  ['cri','Fallas explotadas en Cisco ASA, Veeam y SAP','Tecnología usada en el sistema. <b>Pedir a las entidades que confirmen el parche.</b>'],
+  ['ale','Scotiabank · listado en sitio de filtración','Sin confirmar; primera aparición hoy 08:12. <b>Verificar con la entidad.</b>'],
+  ['ale','Banco de la Nación · quejas graves','31 usuarios en 24 h, casi 4× lo normal. <b>Seguir el caso.</b>'],
+  ['ale','Lluvias en Apurímac','4 provincias con huaicos; 6 agencias en zona expuesta. <b>Confirmar la continuidad de agencias.</b>']],
+ temas:[['Caídas e interrupciones','vig',3,[1,0,2,1,0,0,1,0,1,2,0,1,1,3]],['Fraude','vig',2,[2,2,1,3,2,2,1,2,3,2,2,1,2,2]],['Errores operativos','ok',0,[0,1,0,0,1,0,0,0,1,0,0,0,0,0]],
+        ['Cobros y comisiones','ok',1,[1,1,0,1,1,1,0,1,1,1,0,1,1,1]],['Ciberseguridad','cri',3,[0,0,1,0,0,1,1,1,1,1,1,2,2,3]],['Reputación','vig',3,[1,2,2,1,2,2,3,2,2,3,3,2,3,3]],
+        ['Lluvias y FEN','ale',5,[0,0,0,1,1,1,2,2,3,3,4,4,5,5]]],
+ deps:{'03':['ale','Apurímac','4 provincias, huaicos'],'12':['vig','Junín','Chanchamayo'],'22':['vig','San Martín','lluvias intensas'],'16':['vig','Loreto','creciente del río'],'13':['vig','La Libertad','Santiago de Chuco']},
+ prov:[['Perú – pagos',[['vig','Izipay','quejas de comercios 09:30, sin confirmar'],['ok','CCE'],['ok','Niubiz'],['ok','Unibanca'],['ok','BiM'],['ok','PagoEfectivo'],['ok','Culqi'],['ok','YellowPepper'],['ok','BCRP (LBTR)']]],
+       ['Nube',[['vig','Microsoft Azure','degradación en East US; sin efecto local visto'],['ok','AWS'],['ok','Google Cloud'],['ok','Oracle Cloud'],['ok','IBM Cloud']]],
+       ['Red y seguridad',[['ok','Cloudflare'],['ok','Akamai'],['ok','Okta'],['ok','CrowdStrike']]],
+       ['Pagos internacionales',[['ok','Visa'],['ok','Mastercard'],['ok','SWIFT']]],
+       ['Estado',[['ok','RENIEC']]]]
+};
+document.getElementById('frase').innerHTML=D.frase;
+document.getElementById('kpis').innerHTML=D.kpis.map(([v,t])=>`<div class="kpi"><b>${v}</b><span class="sub">${t}</span></div>`).join('');
+document.getElementById('fuentes').innerHTML=D.fuentes.map(([n,k])=>`<span class="fuente">${k==='ok'?'●':'○'} ${n}${k==='ok'?'':' · caída'}</span>`).join('');
+const celda=([k,n,m])=>`<div class="sem" title="${N[k][1]}: ${n}${m?' — '+m:''}">${luz(k)}<div class="t"><div class="n">${n}</div>${m?`<div class="m">${m}</div>`:''}</div></div>`;
+const peor=(arr)=>arr.reduce((a,b)=>ORD.indexOf(b)<ORD.indexOf(a)?b:a,'ok');
+let filas='';const todos=D.grupos.flatMap(g=>g[1]);
+const sis=[1,2,3].map(i=>peor(todos.map(e=>e[i][0])));
+filas+=`<tr class="sistema"><td class="ent">Sistema</td>${sis.map((k,i)=>`<td>${celda([k,N[k][1],todos.filter(e=>e[i+1][0]!=='ok'&&e[i+1][0]!=='na').length+' entidades fuera de normal'])}</td>`).join('')}<td></td></tr>`;
+for(const [g,ents] of D.grupos){
+  filas+=`<tr class="grupo"><td colspan="5">${g}</td></tr>`;
+  const ord=[...ents].sort((a,b)=>Math.min(...[1,2,3].map(i=>ORD.indexOf(a[i][0])))-Math.min(...[1,2,3].map(i=>ORD.indexOf(b[i][0]))));
+  for(const e of ord){
+    filas+=`<tr><td class="ent">${e[0]}${e[5]?`<div class="cambio">${e[5]}</div>`:''}</td>${[1,2,3].map(i=>`<td>${celda(e[i])}</td>`).join('')}
+      <td><div class="hist" title="Peor estado de cada día, del 14 al 20/12">${e[4].split(' ').map(k=>`<i class="${k}" title="${N[k][1]}"></i>`).join('')}</div></td></tr>`;
+  }
+}
+document.getElementById('matriz').innerHTML=filas;
+document.getElementById('leyenda').innerHTML=['ok','vig','ale','cri','nd','na'].map(k=>`<span>${luz(k)} ${N[k][1]}</span>`).join('');
+document.getElementById('atender').innerHTML=D.atender.map(([k,q,a])=>`<div class="item">${luz(k)}<div><div class="q">${q}</div><div class="a">${a}</div></div></div>`).join('');
+const chispa=(v)=>{const w=110,h=24,m=Math.max(1,...v);return `<svg width="${w}" height="${h}"><polyline fill="none" stroke="#7a7974" stroke-width="1.5" points="${v.map((y,i)=>(i*(w-4)/(v.length-1)+2)+','+(h-3-(y/m)*(h-6))).join(' ')}"/><circle cx="${w-2}" cy="${h-3-(v[v.length-1]/m)*(h-6)}" r="2.5" fill="#0b0b0b"/></svg>`};
+document.getElementById('temas').innerHTML=D.temas.map(([t,k,n,v])=>`<div class="tema" title="${t}: ${N[k][1]}, ${n} entidades hoy">${luz(k)}<span>${t}</span>${chispa(v)}<span class="num">${n}</span></div>`).join('')+'<div class="sub" style="margin-top:6px">Número: entidades afectadas hoy. Línea: entidades afectadas por día.</div>';
+document.getElementById('proveedores').innerHTML=D.prov.map(([g,ps])=>{const malos=ps.filter(p=>p[0]!=='ok'),buenos=ps.filter(p=>p[0]==='ok');
+  return `<div class="prov-grupo">${g}</div>`+malos.map(([k,n,m])=>`<div class="prov">${luz(k)}<div><b>${n}</b><div class="m">${m}</div></div></div>`).join('')+
+  (buenos.length?`<div class="verdes" title="${buenos.map(b=>b[1]).join(', ')}">${luz('ok')} ${buenos.length===ps.length?'Todos':buenos.length} operando normal${buenos.length<4?': '+buenos.map(b=>b[1]).join(', '):''}</div>`:'')}).join('');
+fetch('departamentos.json').then(r=>r.json()).then(g=>{
+  let x0=1e9,x1=-1e9,y0=1e9,y1=-1e9;const pts=f=>(f.geometry.type==='Polygon'?[f.geometry.coordinates]:f.geometry.coordinates);
+  g.features.forEach(f=>pts(f).forEach(p=>p.forEach(r=>r.forEach(([x,y])=>{x0=Math.min(x0,x);x1=Math.max(x1,x);y0=Math.min(y0,y);y1=Math.max(y1,y)}))));
+  const s=Math.min(290/(x1-x0),390/(y1-y0)),P=([x,y])=>[(x-x0)*s+5,(y1-y)*s+5];
+  const col={ok:'#dfe9df',vig:'var(--vig)',ale:'var(--ale)',cri:'var(--cri)'};
+  document.getElementById('mapa').innerHTML=g.features.map(f=>{const d=D.deps[f.properties.u]||['ok',f.properties.n,'sin alertas'];
+    return `<path class="dep" fill="${col[d[0]]}" d="${pts(f).map(p=>p.map(r=>'M'+r.map(c=>P(c).map(v=>v.toFixed(1)).join(',')).join('L')+'Z').join('')).join('')}"><title>${f.properties.n}: ${N[d[0]][1]} — ${d[2]}</title></path>`}).join('');
+  document.getElementById('lista-dep').innerHTML=Object.values(D.deps).sort((a,b)=>ORD.indexOf(a[0])-ORD.indexOf(b[0])).map(([k,n,m])=>`<div>${luz(k)}<span><b>${n}</b><br><span class="sub">${m}</span></span></div>`).join('')+`<div>${luz('ok')}<span class="sub">resto sin alertas</span></div>`;
+});
+</script>
+</body></html>
