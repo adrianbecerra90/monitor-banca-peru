@@ -3955,9 +3955,55 @@ def enviar_correo(titulo, nivel, etiqueta_txt, mensaje, url=None):
             srv.send_message(m)
 
 
+# Microsoft Teams (21/12/2026): TEAMS_WEBHOOK_URL = enlace de un flujo «Publicar en un canal cuando se recibe una solicitud
+# de webhook» (Workflows). El enlace lleva su propia firma: es un secreto, no se muestra ni se registra. Recibe lo mismo que el
+# celular, salvo los tipos de config.json → teams.excluir (por defecto el FEN, que va solo al celular).
+_URL_TEAMS = re.compile(r"https://[a-z0-9.-]+\.(logic\.azure\.com|api\.powerplatform\.com|webhook\.office\.com)(:443)?/[\x21-\x7e]+", re.I)
+
+
+def _hay_teams():
+    return bool(_URL_TEAMS.fullmatch(os.environ.get("TEAMS_WEBHOOK_URL", "").strip()))
+
+
+def _va_a_teams(tipo):
+    return tipo not in CONFIG.get("teams", {}).get("excluir", ["FEN", "Resumen FEN"])
+
+
+def _tarjeta_teams(titulo, nivel, etiqueta_txt, mensaje, url=None, captura=None):
+    """Tarjeta adaptable: título con el color del nivel, el texto línea por línea y botones al panel y a la publicación."""
+    # el enlace al panel va en un botón; sin «@» activas ni enlaces con texto engañoso venidos de publicaciones ajenas
+    lineas = [x.strip() for x in mensaje.split("\n") if x.strip() and not x.startswith("Más información: ")]
+    limpio = lambda x: re.sub(r"\]\(", "] (", x)
+    texto, largo = [], 0
+    for x in lineas:
+        if largo + len(x) > 9000 or len(texto) >= 60:  # Teams rechaza tarjetas de más de 28 KB
+            texto.append("… (el texto completo está en el panel)")
+            break
+        texto.append(limpio(x[:1500]))
+        largo += len(x[:1500])
+    cuerpo = [{"type": "TextBlock", "text": limpio(titulo), "weight": "Bolder", "size": "Medium", "wrap": True,
+               "color": NIVELES[nivel][2] if nivel in NIVELES else "Default"}]
+    if etiqueta_txt:
+        cuerpo.append({"type": "TextBlock", "text": etiqueta_txt, "isSubtle": True, "spacing": "None", "wrap": True})
+    cuerpo += [{"type": "TextBlock", "text": x, "wrap": True, "spacing": "Small"} for x in texto]
+    acciones = [{"type": "Action.OpenUrl", "title": "Abrir el monitor", "url": _url_panel()}]
+    if url_segura(url) and url.rstrip("/") != _url_panel().rstrip("/"):
+        acciones.append({"type": "Action.OpenUrl", "title": "Ver la publicación", "url": url})
+    if captura:
+        acciones.append({"type": "Action.OpenUrl", "title": "Ver la captura", "url": captura})
+    return {"type": "message", "attachments": [{"contentType": "application/vnd.microsoft.card.adaptive", "contentUrl": None, "content": {
+        "$schema": "http://adaptivecards.io/schemas/adaptive-card.json", "type": "AdaptiveCard", "version": "1.4",
+        "msteams": {"width": "Full"}, "body": cuerpo, "actions": acciones}}]}
+
+
+def enviar_teams(titulo, nivel, etiqueta_txt, mensaje, url=None, captura=None):
+    http_get(os.environ["TEAMS_WEBHOOK_URL"].strip(), {"Content-Type": "application/json; charset=utf-8"},
+             data=json.dumps(_tarjeta_teams(titulo, nivel, etiqueta_txt, mensaje, url, captura), ensure_ascii=False).encode("utf-8"), timeout=20)
+
+
 def _hay_canal_aviso():
-    """Hay a dónde avisar: ntfy (celular) o correo."""
-    return bool(re.fullmatch(r"[A-Za-z0-9_-]{12,64}", os.environ.get("NOTIFY_NTFY_TOPIC", "").strip())) or _hay_correo()
+    """Hay a dónde avisar: ntfy (celular), correo o Teams."""
+    return bool(re.fullmatch(r"[A-Za-z0-9_-]{12,64}", os.environ.get("NOTIFY_NTFY_TOPIC", "").strip())) or _hay_correo() or _hay_teams()
 
 
 _AVISOS_LOG = []  # últimos intentos de aviso (canal, resultado, error), sin datos secretos
@@ -4234,6 +4280,17 @@ def enviar_notificacion(titulo, mensaje, prioridad="high", etiquetas="rotating_l
         except Exception as e:
             errores.append(f"correo: {type(e).__name__}: {str(e)[:120]}")
             _log_aviso("correo", titulo, False, f"{type(e).__name__}: {str(e)[:120]}")
+    if _hay_teams() and _va_a_teams(tipo):
+        try:
+            enviar_teams(titulo, nivel, etiqueta_txt, mensaje, url, captura)
+            enviados += 1
+            _log_aviso("Teams", titulo, True)
+        except Exception as e:  # solo el código o el tipo de error: el detalle podría repetir el enlace secreto
+            motivo = f"HTTP {e.code}" if isinstance(e, urllib.error.HTTPError) else type(e).__name__
+            errores.append(f"Teams: {motivo}")
+            _log_aviso("Teams", titulo, False, motivo)
+    elif os.environ.get("TEAMS_WEBHOOK_URL", "").strip() and not _hay_teams():
+        _log_aviso("Teams", titulo, False, "TEAMS_WEBHOOK_URL no es un enlace de Workflows de Teams")
     # el canal del celular lleva 3 fallos seguidos: un correo (cada 6 h como máximo) para que se sepa
     if _NTFY_SALUD["fallos"] >= 3 and time.time() - _NTFY_SALUD["avisado"] > 6 * 3600 and _hay_correo():
         _NTFY_SALUD["avisado"] = time.time()
@@ -13140,6 +13197,7 @@ class Handler(BaseHTTPRequestHandler):
                                "notificaciones": {**ESTADO.get("notificaciones", {}),
                                                   "configuradas": _hay_canal_aviso(),
                                                   "ntfy": bool(re.fullmatch(r"[A-Za-z0-9_-]{12,64}", os.environ.get("NOTIFY_NTFY_TOPIC", "").strip())),
+                                                  "correo": _hay_correo(), "teams": _hay_teams(),
                                                   "intentos": list(reversed(_AVISOS_LOG))[:10]},
                                "claves": {k: bool(os.environ.get(k)) for k in
                                           ("APIFY_TOKEN", "NVIDIA_API_KEY", "YOUTUBE_API_KEY")}})
