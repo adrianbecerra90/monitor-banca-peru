@@ -4593,7 +4593,7 @@ def _umbrales_por_tramo(clave_fn, dias=7, medida="quejas", minutos=30):
     fin = _tramo(ahora(), minutos)
     ini = fin - timedelta(days=dias)
     with _db_lock, db() as con:
-        filas = con.execute(f"SELECT id, fuente, bancos, autor, fecha FROM items WHERE oculto = 0 AND {MEDIDAS_PICO[medida]} "
+        filas = con.execute(f"SELECT id, fuente, bancos, autor, fecha, texto, es_queja, categorias FROM items WHERE oculto = 0 AND {MEDIDAS_PICO[medida]} "
                             "AND fecha >= ? AND fecha < ? AND meta NOT LIKE '%\"tipo\": \"post_oficial\"%'", (iso(ini), iso(fin))).fetchall()
     cuentas = {}
     for r in filas:
@@ -5126,14 +5126,14 @@ def _acumulado_evento(ev, desde=None):
     desde = desde or datetime.fromtimestamp(ev["inicio"], LIMA) - timedelta(minutes=ventana)
     disp = fuentes_disponibles()
     with _db_lock, db() as con:
-        filas = con.execute(f"SELECT id, fuente, bancos, autor, fecha, meta FROM items WHERE oculto = 0 AND "
+        filas = con.execute(f"SELECT id, fuente, bancos, autor, fecha, meta, texto, es_queja, categorias FROM items WHERE oculto = 0 AND "
                             f"{MEDIDAS_PICO[ev['medida']]} AND fecha >= ? AND fecha <= ?", (iso(desde), iso(ahora()))).fetchall()
     n, autores, fuentes, fechas = 0, set(), set(), []
     dueno = dueno_plin()
     for r in filas:
         if _origen(r["id"], r["fuente"]) not in disp or not _es_de_usuario(json.loads(r["meta"] or "{}")):
             continue
-        if ev["entidad"] != "Total" and not _es_de_entidad(ev["entidad"], json.loads(r["bancos"] or "[]"), dueno):
+        if ev["entidad"] != "Total" and not _es_de_entidad(ev["entidad"], _bancos_de(r), dueno):
             continue
         n += 1
         autores.add((r["autor"] or r["id"]).lower())
@@ -5400,12 +5400,12 @@ def calibrar_umbrales_caida(dias=28):
     if est and time.time() - est.get("_t", 0) < 86400:
         return est
     with _db_lock, db() as con:
-        filas = con.execute("SELECT fecha, bancos, meta FROM items WHERE oculto = 0 AND es_queja = 1 AND fecha >= ? "
+        filas = con.execute("SELECT fecha, bancos, meta, autor, texto, es_queja, categorias FROM items WHERE oculto = 0 AND es_queja = 1 AND fecha >= ? "
                             "AND categorias LIKE '%App / canales caídos%'", (iso(ahora() - timedelta(days=dias)),)).fetchall()
     por = {}
     for r in filas:
-        if _es_de_usuario(json.loads(r["meta"] or "{}")):
-            for b in json.loads(r["bancos"] or "[]"):
+        if _es_de_usuario(json.loads(r["meta"] or "{}")) and not _es_medio(r["autor"]):
+            for b in _bancos_de(r):
                 por.setdefault(b, []).append(datetime.fromisoformat(r["fecha"]))
     nuevo = {"_t": time.time()}
     fin, ini = ahora(), ahora() - timedelta(days=dias)
@@ -5438,9 +5438,9 @@ def _senales_caida(b, desde_cierre=None):
     quejas, oficial, prensa = [], [], []
     dueno = dueno_plin()
     for r in filas:
-        if not _es_de_entidad(b, json.loads(r["bancos"] or "[]"), dueno):
-            continue
         meta = json.loads(r["meta"] or "{}")
+        if not _es_de_entidad(b, json.loads(r["bancos"] or "[]") if meta.get("tipo") == "oficial" else _bancos_de(r), dueno):
+            continue
         tn = normalizar(r["texto"] or "")
         if meta.get("tipo") == "oficial":
             if meta.get("cuenta") and meta["cuenta"] != b:
@@ -5451,7 +5451,7 @@ def _senales_caida(b, desde_cierre=None):
         elif (r["autor"] or "").lower() in MONITORES_CAIDA:
             if r["fecha"] >= iso(t - timedelta(hours=2)) and re.search(r"caid|\bdown\b|problemas|interrupc", tn):
                 prensa.append(r)  # «Plin está caído para algunos usuarios, según los reportes»
-        elif meta.get("tipo") == "noticia" or r["fuente"] == "Noticias":
+        elif meta.get("tipo") == "noticia" or r["fuente"] == "Noticias" or _es_medio(r["autor"]):
             anio = t.astimezone(LIMA).year
             # la nota debe tratar de una caída (categoría de la IA o las reglas), no solo nombrar un servicio
             # y la falla debe estar en el titular: "…; además, se reportó una interrupción" al final no basta
@@ -5673,6 +5673,8 @@ def avisar_graves(nuevos):
     interrupciones = set()
     dueno = dueno_plin()
     for n in nuevos:
+        if n.get("tipo") != "oficial" and n.get("es_queja") and "App / canales caídos" in (n.get("categorias") or []):
+            n = {**n, "bancos": entidades_con_falla(n.get("texto"), n.get("bancos"))}  # solo la que falla
         n = {**n, "bancos": _entidades_item(n, dueno)}
         if n.get("fecha", "") < corte or n.get("tipo") in ("post_oficial", "alerta_ciber"):
             continue
@@ -5778,13 +5780,13 @@ def revisar_umbral_notificar():
 def _revisar_pico(cfg, medida):
     dueno = dueno_plin()
     clave_fn = lambda r: ["Total"] + list(dict.fromkeys(dueno if (b == "Plin" and dueno) else b
-                                                         for b in json.loads(r["bancos"] or "[]")))
+                                                         for b in _bancos_de(r)))
     minutos = cfg.get("pico_ventana_min", 30)
     umbrales = _umbrales_por_tramo(clave_fn, cfg.get("dias_base", 7), medida, minutos)
     disp = fuentes_disponibles()
     desde_v = iso(ahora() - timedelta(minutes=minutos))
     with _db_lock, db() as con:
-        recientes = con.execute("SELECT id, fuente, bancos, autor, sentimiento, es_queja, categorias FROM items "
+        recientes = con.execute("SELECT id, fuente, bancos, autor, sentimiento, es_queja, categorias, texto FROM items "
                                 "WHERE oculto = 0 AND fecha >= ? AND fecha <= ? "
                                 "AND meta NOT LIKE '%\"tipo\": \"post_oficial\"%'", (desde_v, iso(ahora()))).fetchall()
     usuarios_k, contexto = {}, {}
@@ -6049,6 +6051,130 @@ def _cifra(nombre, x, ant, normal):
     return f"- **{nombre}:** {usuarios}, {_comparacion(x, ant, normal)}."
 
 
+# --------------------------------------------------------------------------
+# ¿De quién es la falla? Un comentario sobre la caída de un banco suele nombrar a otros como comparación o alternativa
+# («ni BBVA falla tanto como Interbank», «mañana me voy al BCP»). El 20/12/2026 eso puso a BBVA en rojo sin una sola falla suya.
+# --------------------------------------------------------------------------
+_FALLA_FRASE = re.compile(
+    r"\b(se (me |te )?(cay\w+|cae[ns]?|ha[n]? caido|cuelga[n]?|colgo)|caid[oa]s?|cayendo|cayo|cae[n]?|(nunca )?fall(a|an|o|ado|aron|ando|e|en|as)|nunca funcion\w+|"
+    r"no (me |les |nos |te |se )?(funcion\w*|sirv\w*|carga[n]?|abre[n]?|deja[n]?|permite[n]?|responde[n]?)|"
+    r"no (se )?(puedo|puede[n]?|pude|podia|he podido|pudimos)|nada con (la|el) app|sin servicio|fuera de (servicio|linea)|inservibles?|"
+    r"inoperativ\w+|intermitencias?|error(es)?|lent[oa]s?|colgad[oa]|malograd[oa])\b")
+# junto a estas palabras, la entidad es la alternativa, el plan o la que sí funciona, no la que falla
+_FALLA_AJENA = re.compile(
+    r"\b(rara vez|nunca (me )?(ha )?fall\w+|no (me )?(ha )?fall\w+|no se (me )?cae|no he tenido (problemas|inconvenientes)|no me haria|"
+    r"me (voy|cambio|paso|mudo)|(cambi|migr)\w+ (todo )?(al?|del?)|cambi[ae]rse|se cambien|estoy en camino|"
+    r"(abrir|crear|crearme|sacar) (una )?cuenta|mover mi|pasar todo|en vez del?|dejar de usar|recomiend\w+|prefiero|felizmente|menos mal|por suerte|"
+    r"que bueno que|tengo aparte|abandonar|solo me quedan?|pago con su|tarjeta de credito de|ya se arreglo|ya aceptan)\b")
+_AJENA_ANTES = re.compile(r"rara vez|nunca|no |ya se arreglo")
+_AJENA_JUNTO = re.compile(r"felizmente|menos mal|por suerte")
+_FALLA_NI = re.compile(r"\bni\b.{1,90}?\b(fall\w+|jod\w+|se cae\w*|le ha pasado)")          # «ni BBVA falla tanto como…»
+_FALLA_MAS_QUE = re.compile(r"\bmas\b.{0,30}\bfall\w+.{0,30}\bque\b(.*)$")                 # «más ha fallado Interbank que BCP o BBVA»
+_CORTE_FRASE = re.compile(r"[.,;:!?\n()|]+|\b(?:pero|aunque|sino|mientras|porque|por que|asi que|encima|justo cuando|sin embargo)\b")
+_JUNTAS = re.compile(r"\s*(y|e|o|/|y el|y la|y app del|y de|de|del|como|&|\+)?\s*[@#]?")
+
+
+def _menciones_entidad(frase, bancos):
+    """[(inicio, fin, entidad)] de cada entidad de la lista nombrada en la frase (texto ya normalizado)."""
+    out = []
+    for b, seguros, dudosos, _ in _bancos_re:
+        if b in bancos:
+            out += [(m.start(), m.end(), b) for p in list(seguros) + list(dudosos) for m in p.finditer(frase)]
+    return sorted(set(out))
+
+
+def _junto_a(frase, men, ini, fin):
+    """La mención más cercana a un tramo de la frase, con las que van unidas a ella («Scotiabank y Interbank», «yape/plin»)."""
+    if not men:
+        return set()
+    # lo que viene tras una «y» es otra idea: «Interbank está caído y BCP no…»
+    grupo = {min(men, key=lambda m: max(m[0] - fin, ini - m[1], 0) + (100 if re.match(r"\s*(y|o)\b", frase[fin:m[0]]) else 0))}
+    crecio = True
+    while crecio:
+        crecio = False
+        for m in men:
+            if m not in grupo and any(m[0] < g[1] and g[0] < m[1] or
+                                      _JUNTAS.fullmatch(frase[min(m[1], g[1]):max(m[0], g[0])]) for g in grupo):
+                grupo.add(m)
+                crecio = True
+    return grupo
+
+
+def entidades_con_falla(texto, bancos):
+    """De las entidades nombradas en una queja de caída, a cuáles se les atribuye la falla. Con una sola entidad que
+    pueda caerse (la SBS y el BCRP no cuentan; Plin acompaña a su banco, y Yape al BCP) no cambia nada. Con varias, valen las
+    que están junto a la falla en su frase y el banco al que se responde; si no hay ninguna, todas menos las que aparecen como
+    alternativa. Ante la duda se devuelven todas: es peor perder una caída que contar una mención de más."""
+    bancos = list(bancos or [])
+    pueden = [b for b in bancos if not _sin_interrupcion(b) and b != "BCRP"]
+    if len(pueden) < 2 or set(pueden) <= {"Yape", "BCP"} or (len(pueden) == 2 and "Plin" in pueden and "Yape" not in pueden):
+        return bancos
+    t = re.sub(r"https?://\S+", " ", normalizar(texto or ""))
+    prefijo = re.match(r"\s*(re\s+)?((@\w+\s+)*)", t)
+    destino = next((b for *_, b in _menciones_entidad(prefijo.group(2), pueden)), None)  # a quién le responde
+    t = t[prefijo.end():]
+    # una enumeración de tres o más («no funciona Yape, BBVA, Banco de la Nación») es una sola frase
+    men = _menciones_entidad(t, pueden)
+    comas = [(a[1], b[0]) for a, b in zip(men, men[1:]) if re.fullmatch(r"\s*,\s*(\w+\s*,\s*)?(y |el |la )*[@#]?", t[a[1]:max(a[1], b[0])])]
+    if len(comas) >= 2:
+        for i, f in comas:
+            t = t[:i] + t[i:f].replace(",", "/") + t[f:]
+    emisores = set(_cfg_plin()["emisores"]) - {"Yape"}
+    con_falla, ajenas = set(), set()
+    for frase in _CORTE_FRASE.split(t):
+        men = _menciones_entidad(frase, pueden)
+        if not men:
+            continue
+        fuera = set()
+        for m in _FALLA_AJENA.finditer(frase):
+            # «X rara vez falla» habla de lo anterior; «me voy a X», «solo me quedan en X», de lo que sigue
+            sigue = [] if _AJENA_ANTES.match(m.group()) or _AJENA_JUNTO.match(m.group()) else [x for x in men if x[0] >= m.start()]
+            fuera |= _junto_a(frase, sigue or men, m.start(), m.end())
+        for m in _FALLA_NI.finditer(frase):
+            fuera |= {x for x in men if m.start() <= x[0] < m.end()}
+        m = _FALLA_MAS_QUE.search(frase)
+        if m:
+            fuera |= {x for x in men if x[0] >= m.start(1)}
+        ajenas |= {b for *_, b in fuera}
+        quedan = [x for x in men if x not in fuera]
+        for m in _FALLA_FRASE.finditer(frase):
+            if not any(a.start() <= m.start() < a.end() for a in _FALLA_AJENA.finditer(frase)):
+                grupo = {b for *_, b in _junto_a(frase, quedan, m.start(), m.end())}
+                if grupo and grupo <= {"Plin", "Yape"}:  # «no puedo plinear por la app de Scotiabank»: también es del banco
+                    grupo |= {b for *_, b in _junto_a(frase, [x for x in quedan if x[2] in emisores], m.start(), m.end())}
+                con_falla |= grupo
+    if destino:
+        con_falla.add(destino)
+    if not con_falla:
+        con_falla = set(pueden) - ajenas or set(pueden)
+    if con_falla & {"Yape", "BCP"}:
+        con_falla |= {"Yape", "BCP"} - ajenas
+    if con_falla & emisores:
+        con_falla.add("Plin")
+    return [b for b in bancos if b in con_falla or b not in pueden]
+
+
+# Medios que publican en redes: su nota es prensa, no un usuario afectado
+_AUTOR_MEDIO = re.compile(
+    r"noticias|prensa|diario|periodi|\bnews\b|_news|revista caretas|"
+    r"^@?(rpp|infobae|elcomercio|larepublica|gestion|exitosa\w*|peru21|trome|canaln|latina|americatv|panamericana( ?tv)?|andina|"
+    r"willax|caretas|ojopublico)(_?peru|_?pe|tv|_)*(\.pe|\.com|\.com\.pe)?$", re.I)
+
+
+def _es_medio(autor):
+    a = (autor or "").strip().lower()
+    return a in MONITORES_CAIDA or bool(_AUTOR_MEDIO.search(a))
+
+
+def _bancos_de(r):
+    """Entidades por las que cuenta una fila de items (columnas bancos, texto, es_queja, categorias): en una queja de
+    caída, solo las que fallan; en lo demás, todas las nombradas."""
+    bancos = json.loads(r["bancos"] or "[]")
+    if len(bancos) > 1 and r["es_queja"] and "App / canales caídos" in (r["categorias"] or ""):
+        return entidades_con_falla(r["texto"], bancos)
+    return bancos
+
+
 def evaluar_interrupcion(b, filas, hasta):
     if _sin_interrupcion(b):
         return None  # la SBS no tiene interrupciones: sus quejas van como quejas o riesgo reputacional
@@ -6073,7 +6199,9 @@ def evaluar_interrupcion(b, filas, hasta):
                 aviso_mant = True
             else:
                 comunicado = comunicado or r
-        elif tipo == "noticia" and "App / canales caídos" in r["_cats"]:
+        elif tipo != "oficial" and "App / canales caídos" in r["_cats"] and b not in entidades_con_falla(r["texto"], r["_bancos"]):
+            continue  # la nombra como comparación o alternativa: la falla es de otra entidad
+        elif "App / canales caídos" in r["_cats"] and (tipo == "noticia" or (r["es_queja"] and _es_medio(r["_autor"]))):
             prensa.add(normalizar(r["texto"] or "")[:60])  # la misma nota en varios medios cuenta una vez
         elif r["es_queja"] and _es_de_usuario(r["_meta"]) and "App / canales caídos" in r["_cats"]:
             f = datetime.fromisoformat(r["fecha"])
@@ -6281,7 +6409,7 @@ def reporte_periodico(desde, hasta, banco=None, registrar=False):
             cuenta = {}
             for r in filas:
                 if r["es_queja"] and _es_de_usuario(r["_meta"]) and cat in r["_cats"]:
-                    for b in r["_bancos"]:
+                    for b in _bancos_de(r):
                         cuenta.setdefault(b, set()).add(r["_autor"])
             top = sorted(cuenta.items(), key=lambda x: -len(x[1]))[:3]
             nombres = [f"{b} ({len(u)} usuario{'s' if len(u) != 1 else ''})" for b, u in top]
@@ -16296,11 +16424,11 @@ def _inicio_conteos(ref, dias=14, desde=None):
     desde = desde or ref - timedelta(days=1)
     paso = max(timedelta(days=1), ref - desde)
     with _db_lock, db() as con:
-        filas = con.execute("SELECT bancos, autor, id, fecha, es_queja, sentimiento, categorias, meta FROM items "
+        filas = con.execute("SELECT bancos, autor, id, fecha, es_queja, sentimiento, categorias, meta, texto FROM items "
                             "WHERE oculto = 0 AND fecha >= ? AND fecha <= ?",
                             (iso(ref - paso * dias), iso(ref))).fetchall()
     c = {}
-    for bancos, autor, iid, fecha, es_q, sent, cats, meta in filas:
+    for bancos, autor, iid, fecha, es_q, sent, cats, meta, texto in filas:
         meta = meta or ""
         if '"tipo": "post_oficial"' in meta or '"tipo": "oficial"' in meta or '"tipo": "alerta_ciber"' in meta:
             continue
@@ -16313,6 +16441,7 @@ def _inicio_conteos(ref, dias=14, desde=None):
             continue
         noticia = '"tipo": "noticia"' in meta
         a = (autor or iid).lower()
+        fallan = set(_bancos_de({"bancos": bancos, "texto": texto, "es_queja": es_q, "categorias": cats}))
         for b in json.loads(bancos or "[]"):
             x = c.setdefault((b, d), {})
             if noticia:
@@ -16321,7 +16450,7 @@ def _inicio_conteos(ref, dias=14, desde=None):
             elif es_q:
                 x.setdefault("quejas", set()).add(a)
                 for t, cat in TEMAS_REPORTE:
-                    if cat in (cats or ""):
+                    if cat in (cats or "") and (cat != "App / canales caídos" or (b in fallan and not _es_medio(autor))):
                         x.setdefault(t, set()).add(a)
             elif sent == "negativo":
                 x.setdefault("criticas", set()).add(a)

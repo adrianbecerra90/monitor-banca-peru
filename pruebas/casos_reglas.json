@@ -444,5 +444,29 @@
    "texto": "Re @cuentadelgato ERA UNA OBVIEDAD, tenían que hackear el cumple de wanda, PLIN CAJA PARA LA MONCHA",
    "espera": false
   }
- ]
+ ],
+  "falla_de": [
+    {"texto": "Que dicen que Plin en BBVA? Horrible nada con la app de interbank", "bancos": ["Plin", "Interbank", "BBVA Perú"], "espera": ["Plin", "Interbank"]},
+    {"texto": "En Todo El año debe ser El banco que más caidas de su app tiene, ni @BCPComunica @bbva_peru @scotiabank joden tanto como Interbank!! Todos los canales inservibles!!!!", "bancos": ["BCP", "Interbank", "BBVA Perú", "Scotiabank Perú"], "espera": ["Interbank"]},
+    {"texto": "2 HORAS Y NO SIRVE TU APLICATIVO! ES DEMASIADO. MAÑANA ME VOY AM BBVA, SI O SI @interbank", "bancos": ["Interbank", "BBVA Perú"], "espera": ["Interbank"]},
+    {"texto": "Lo sentimos, INTERBANK , este fuera de servicio. Yape y BCP rara vez fallan", "bancos": ["Yape", "BCP", "Interbank"], "espera": ["Interbank"]},
+    {"texto": "Se cayó Interbank justo cuando iba a yapear 1 sol", "bancos": ["Yape", "Interbank"], "espera": ["Interbank"]},
+    {"texto": "interbank no funciona yape no me haría esto", "bancos": ["Yape", "Interbank"], "espera": ["Interbank"]},
+    {"texto": "Listo, me cambio a Scotiabank, Interbank, ayer me arruinaste el día y hoy también", "bancos": ["Interbank", "Scotiabank Perú"], "espera": ["Interbank"]},
+    {"texto": "interbank se cayó o sea solo me quedan diez soles en el bcp", "bancos": ["BCP", "Interbank"], "espera": ["Interbank"]},
+    {"texto": "Yo tengo aparte bbva felizmente pude salir del momento bochornoso del fallo de interbank", "bancos": ["Interbank", "BBVA Perú"], "espera": ["Interbank"]},
+    {"texto": "la app @interbank nunca funcionó, FELIZMENTE un gran amigo fue a mi rescate y pago con su #BBVA", "bancos": ["Interbank", "BBVA Perú"], "espera": ["Interbank"]},
+    {"texto": "En todo el año más ha fallado interbank que BCP o BBVA o Scotiabank", "bancos": ["BCP", "Interbank", "BBVA Perú", "Scotiabank Perú"], "espera": ["Interbank"]},
+    {"texto": "Re @interbank cuenta tus Horas. @BCPComunica o @bbva_peru estoy en camino. quiero sacar mi dinero no puedo", "bancos": ["BCP", "Interbank", "BBVA Perú"], "espera": ["Interbank"]},
+    {"texto": "YAPE sí se cae, pero con la app del BCP no he tenido problemas", "bancos": ["Yape", "BCP", "Interbank"], "espera": ["Yape"]},
+    {"texto": "Se cayó el sistema de Scotiabank y Interbank", "bancos": ["Interbank", "Scotiabank Perú"], "espera": ["Interbank", "Scotiabank Perú"]},
+    {"texto": "En BBVA también estaba lenta y no pude plinear", "bancos": ["Plin", "BBVA Perú", "Interbank"], "espera": ["Plin", "BBVA Perú"]},
+    {"texto": "COMO VA A DEJAR DE FUNCIONAR YAPE Y PLIN", "bancos": ["Yape", "Plin"], "espera": ["Yape", "Plin"]},
+    {"texto": "Cayó BCP y Yape", "bancos": ["Yape", "BCP"], "espera": ["Yape", "BCP"]},
+    {"texto": "@interbank Siempre está caído y @BCPComunica no tiene la capacidad de crear una aplicación que funcione", "bancos": ["BCP", "Interbank"], "espera": ["BCP", "Interbank"]},
+    {"texto": "no funciona Yape, BBVA, banco de la nación, déjenme comprar", "bancos": ["Yape", "BBVA Perú", "Banco de la Nación"], "espera": ["Yape", "BBVA Perú", "Banco de la Nación"]},
+    {"texto": "Los han vuelto a hackear @yape @plin @bbva_peru @BCPComunica ???? NO FUNCIONAN!!", "bancos": ["Yape", "Plin", "BCP", "BBVA Perú"], "espera": ["Yape", "Plin", "BCP", "BBVA Perú"]},
+    {"texto": "No puedo plinear ni yapear por la app de @ScotiabankPE", "bancos": ["Yape", "Plin", "Scotiabank Perú"], "espera": ["Plin", "Scotiabank Perú"]},
+    {"texto": "Se cayó la app y tampoco abre @SBSPERU hagan algo", "bancos": ["SBS", "Interbank"], "espera": ["SBS", "Interbank"]}
+  ]
 }

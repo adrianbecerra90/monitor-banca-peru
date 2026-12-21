@@ -53,6 +53,10 @@ for c in casos.get("prensa_sigue", []):  # la prensa dice que la falla de un cas
 for c in casos.get("habla_ciber", []):  # una cuenta referente debe hablar de un incidente
     if srv._habla_de_ciberincidente(c["texto"]) != c["espera"]:
         fallos.append(f"habla ciber · «{c['texto'][:70]}» → {not c['espera']}, se esperaba {c['espera']}")
+for c in casos.get("falla_de", []):  # si nombra varios bancos, la caída cuenta solo para el que falla
+    r = srv.entidades_con_falla(c["texto"], c["bancos"])
+    if set(r) != set(c["espera"]):
+        fallos.append(f"falla de · «{c['texto'][:70]}» → {r}, se esperaba {c['espera']}")
 srv._ia_ciberincidente = lambda *a, **k: (None, "")  # el filtro sin IA (reglas): reproducible
 for i, c in enumerate(casos.get("filtro_ciber", [])):  # lo que entra desde la búsqueda general como ciberincidente
     r = srv.filtrar_ciberincidente(f"prueba-filtro-{i}", c["texto"])[0]
@@ -83,6 +87,8 @@ interrupciones = [
     ("mantenimiento anunciado + 4 usuarios",
      [fila(60, "interbank", "Hoy realizaremos un mantenimiento programado de nuestra app", "oficial", queja=0)]
      + [fila(50 - i * 10, "u%d" % i) for i in range(4)], "Normal"),
+    ("2 usuarios + un medio en Facebook (el medio no es un usuario)",
+     [fila(50, "a"), fila(40, "b"), fila(30, "dsnnoticias", "Clientes de Interbank reportan fallas", fuente="Facebook")], "aislado"),
     ("un usuario repite 6 veces", [fila(50 - i * 5, "mismo") for i in range(6)], "aislado"),
 ]
 for nombre, filas_, espera in interrupciones:
@@ -97,9 +103,16 @@ if (srv.evaluar_patron("Yape", fraudes, "Fraude / seguridad", "Fraudes") or {}).
 for x, ref, espera in [(2, 1, "="), (4, 1, "↑"), (96, 80, "="), (96, 60, "↑"), (5, 20, "↓")]:
     if srv._flecha(x, ref) != espera:
         fallos.append(f"flecha · {x} frente a {ref} → {srv._flecha(x, ref)}, se esperaba {espera}")
+# 20/12/2026: BBVA en rojo solo por comentarios sobre la caída de Interbank
+ajenos = [{**fila(50 - i * 10, "u%d" % i, t, fuente=f), "_bancos": ["Interbank", "BBVA Perú"]} for i, (t, f) in enumerate([
+    ("Se cayó Interbank, mañana me voy al BBVA", "X"), ("ni BBVA falla tanto como Interbank", "X"),
+    ("Interbank no funciona. Que bueno que tengo BBVA", "Facebook")])]
+if srv.evaluar_interrupcion("BBVA Perú", ajenos, H) is not None or \
+        (srv.evaluar_interrupcion("Interbank", ajenos, H) or {}).get("nivel") != "Crítico":
+    fallos.append("interrupción · la caída de Interbank no debe contar para BBVA")
 total = len(casos["entidades"]) + len(casos["cita"]) + len(casos["ciber"]) + len(casos.get("prensa", [])) + \
     len(casos.get("nivel_ciber", [])) + len(interrupciones) + 1 + 5 + \
-    sum(len(casos.get(k, [])) for k in ("respuesta", "prensa_sigue", "habla_ciber", "filtro_ciber"))
+    sum(len(casos.get(k, [])) for k in ("respuesta", "prensa_sigue", "habla_ciber", "filtro_ciber", "falla_de")) + 1
 print(f"Casos fijos: {total - len(fallos)}/{total} correctos")
 for f in fallos:
     print("  ✗", f)
