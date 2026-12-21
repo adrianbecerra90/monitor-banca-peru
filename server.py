@@ -7029,9 +7029,9 @@ SF_PERU = re.compile(r"\b(banco de credito( del peru)?|credicorp|intercorp|inter
                      r"del santa|paita|los andes|raiz|incasur|prymera|centro|cencosud)|"
                      r"financiera (confianza|efectiva|oh|qapaq|proempresa|credinka|surgir|crediscotia)|credinka|crediscotia|"
                      r"rimac seguros|pacifico seguros|la positiva|mapfre peru|interseguro|chubb peru|crecer seguros|protecta|"
-                     r"vivir seguros|qualitas peru|cardif peru|ohio national|secrex|"
+                     r"protectasecurity|vivir seguros|qualitas peru|cardif peru|ohio national|secrex|"
                      r"afp (integra|prima|profuturo|habitat)|prima afp|profuturo|integra afp|habitat afp|"
-                     r"yape|plin|tunki|ligo|superintendencia de banca|sbs|bcrp|banco central de reserva|smv)\b")
+                     r"yape|plin|tunki|ligo|superintendencia de banca|sbs|bcrp|banco central de reserva)\b")
 SF_PERU_COMUN = re.compile(r"\b(rimac|pacifico|prima|habitat|integra|oh!?|bim|ripley|falabella|confianza)\b")
 SECTOR_SF = re.compile(r"\b(banca|banco|bancari\w*|bank\w*|financ\w*|seguros?|aseguradora|insurance|afp|pensiones|pension\w*|"
                        r"caja municipal|cooperativa de ahorro|microfinanz\w*|fintech|pagos digitales|payments?|credit\w*)\b")
@@ -7042,6 +7042,20 @@ PROVEEDORES_SF = re.compile(r"\b(niubiz|visanet|izipay|culqi|procesos mc|unibanc
                             r"ntt data peru|everis peru|indra peru|atento|konecta|teleperformance|tata consultancy peru|"
                             r"kushki|payu|mercado pago peru|safetypay|pagoefectivo|tarjeta oh|diners club peru|"
                             r"visa peru|mastercard peru|american express peru|asbanc|apeseg|asociacion de afp)\b")
+# De esos, los que por su giro operan para bancos, financieras, seguros o AFP (procesadores de tarjetas, núcleo bancario, centrales de
+# riesgo, transporte de valores). Los demás (call centers, consultoras, bolsa) solo cuentan si el texto dice que atienden al sector
+PROVEEDORES_DIRECTOS = re.compile(r"\b(niubiz|visanet|izipay|culqi|procesos mc|unibanca|global ?net|kasnet|equifax( peru)?|infocorp|"
+                                  r"sentinel peru|experian peru|prosegur|hermes transportes|cobiscorp|bantotal|diners club peru)\b")
+# Seguro de salud público o seguridad social: no son seguros supervisados por la SBS (21/12/2026: «SIS (Comprehensive Health
+# Insurance)» de un hospital de Pucallpa y «número de seguro social» de un instituto salieron como «Seguros»)
+SEGURO_PUBLICO = re.compile(r"\b(comprehensive health insurance|(public |national )?health insurance|social (security|insurance)|"
+                            r"seguro (social|integral)( de salud)?|seguridad social|essalud)\b")
+# La víctima, sin estar en la lista de nombres, es de un tipo que supervisa la SBS
+TIPO_SUPERVISADO = (r"(?:banco|bank|aseguradora|insurer|insurance company|compania de seguros|corredora? de seguros|financiera|edpyme|coopac|"
+                    r"cooperativa de ahorro(?: y credito)?|caja (?:municipal|rural)|cmac|crac|afp|afocat|fondo de pensiones|pension fund)")
+VICTIMA_SUPERVISADA = re.compile(rf"\b{TIPO_SUPERVISADO}\b[^,.;|\n]{{0,40}}\b(?:peru\w*|\w+\.pe)\b|\bperu\w*\b[^,.;|\n]{{0,25}}\b{TIPO_SUPERVISADO}\b")
+SECTOR_SUPERVISADO = re.compile(r"\b(banca|bancos?|bancari\w*|banking|banks?|seguros|aseguradoras?|insurance|afps?|microfinanz\w*|"
+                                r"cajas? (municipal|rural)\w*|cooperativas? de ahorro)\b")
 PROVEE_SF = re.compile(r"\b(proveedor\w*|presta servicios|brinda servicios|servicios|soluciones|plataforma|software|sistemas?|"
                        r"vendor|provider|supplier|clientes)\b.{0,60}\b(bancos?|banca|entidades financieras|instituciones financieras|"
                        r"financial institutions|banks|aseguradoras|insurers|afps?|cajas municipales|sector financiero)\b")
@@ -7078,9 +7092,12 @@ HECHO_CIBER = re.compile(r"\b(hack\w*|filtr\w*|ransom\w*|ataque|atacad\w*|brecha
 
 
 def evaluar_alerta_ciber(texto, cuenta_peruana=False):
-    """¿La alerta toca al sistema financiero, de seguros o AFP del Perú? Devuelve (entidades_monitoreadas, sector)
-    o None. Si la alerta trae la ficha "Sector:", el sector se decide solo con esa línea (evita falsos positivos)."""
-    t = normalizar(texto)
+    """¿La alerta trata de una entidad supervisada por la SBS (o de un proveedor ligado a ellas)? Devuelve las entidades
+    monitoreadas, la organización y el sector, o None. Desde el 21/12/2026 (pedido del analista) no basta que el texto
+    hable de «financial», «insurance» o «payment»: debe nombrar a una entidad del sistema financiero, de seguros o AFP, o
+    ser una víctima peruana de esos tipos. Si trae la ficha «Sector:», el sector se decide solo con esa línea."""
+    texto = re.sub(r"\S+(?:\.|\[\.\])sbs\b\S*", " ", texto or "", flags=re.I)  # dominios «.sbs»: no son la SBS
+    t = SEGURO_PUBLICO.sub(" ", normalizar(texto))
     if EMPLEO_CIBER.search(t) and not HECHO_CIBER.search(t):
         return None  # convocatoria o concurso laboral, no un incidente
     peru = cuenta_peruana or CONTEXTO_PE.search(t) is not None or "🇵🇪" in (texto or "")
@@ -7107,22 +7124,26 @@ def evaluar_alerta_ciber(texto, cuenta_peruana=False):
     sector_txt = m.group(1) if m else ""
     otra = (peru and SF_PERU.search(t)) or (peru_victima and SF_PERU_COMUN.search(re.sub(r"https?://\S+", " ", t)) and
                                             SECTOR_SF.search(sector_txt or t))
-    de_sector = peru_victima and SECTOR_SF.search(sector_txt if m else cabecera.lower() + " " + t[:300])
-    proveedor = (peru and PROVEEDORES_SF.search(t)) or (peru_victima and PROVEE_SF.search(t))
+    org = re.search(r"organizaci[oó]n\s*:\s*([^\n•|]{2,80})", texto or "", re.I) or \
+        re.search(r"\|\s*([^|\n]{3,80}?)\s*[–-]\s*Per[uú]", cabecera)
+    # víctima peruana de un tipo que supervisa la SBS: por la ficha (sector u organización) o por el titular
+    de_sector = peru_victima and (SECTOR_SUPERVISADO.search(sector_txt)
+                                  or (org and re.search(rf"\b{TIPO_SUPERVISADO}\b", normalizar(org.group(1))))
+                                  or VICTIMA_SUPERVISADA.search(normalizar(re.sub(r"https?://\S+", " ", cabecera[:300]))))
+    proveedor = (peru and PROVEEDORES_DIRECTOS.search(t)) or \
+        (peru_victima and PROVEE_SF.search(t))
     if not (monitoreadas or otra or de_sector or proveedor):
         return None
     if not peru and not monitoreadas:
         return None
     if m and not SECTOR_SF.search(sector_txt) and not monitoreadas and not SF_PERU.search(t) and not proveedor:
         return None  # p.ej. "Sector: Gobierno" aunque el texto mencione una cuenta bancaria
-    org = re.search(r"organizaci[oó]n\s*:\s*([^\n•|]{2,80})", texto or "", re.I) or \
-        re.search(r"\|\s*([^|\n]{3,80}?)\s*[–-]\s*Per[uú]", cabecera)
     # la víctima es la de la ficha; si no hay ficha, el proveedor nombrado gana a la entidad que solo se etiqueta
     # ("dataleak vinculado con #Izipay… @interbank aún no ha confirmado")
     nombre = (org.group(1).strip() if org else (proveedor or otra).group(0).title() if (otra or proveedor) else "").strip(" .")
-    es_prov = bool(proveedor) and not otra and not (de_sector and not PROVEE_SF.search(t))
+    es_prov = bool(monitoreadas) and all(PROVEEDORES_SF.search(normalizar(e)) for e in monitoreadas) or bool(proveedor) and not otra and not (de_sector and not PROVEE_SF.search(t))
     return {"entidades": monitoreadas, "organizacion": nombre[:80],
-            "sector": "Proveedor del SF" if es_prov else "Seguros" if re.search(r"segur|insurance", sector_txt or t) else
+            "sector": "Proveedor del SF" if es_prov else "Seguros" if re.search(r"\b(seguros|aseguradora\w*|insurance|insurer\w*|interseguro)\b", sector_txt or t) else
                       "AFP" if re.search(r"\bafp\b|pension", sector_txt or t) else "Sistema financiero"}
 
 
@@ -7291,31 +7312,33 @@ def migraciones_de_datos():
 
 
 def depurar_alertas_ciber():
-    """Al arrancar, vuelve a evaluar las alertas guardadas de las cuentas referentes de X con las reglas vigentes: las
-    que ya no tocan al SF peruano (víctima en otro país, posts genéricos de una cuenta peruana) se retiran del registro
-    y del panel. No toca lo corregido por el analista ni las de otras fuentes (ransomware.live, dominios…)."""
-    cfg = _cfg_referentes()
-    referentes = {"@" + str(h).lstrip("@").lower() for h in cfg.get("cuentas", [])}
-    peruanas = {"@" + str(h).lstrip("@").lower() for h in cfg.get("cuentas_peru", [])}
+    """Al arrancar, vuelve a evaluar las alertas guardadas de X y ransomware.live con las reglas vigentes: las que no tratan
+    de una entidad supervisada quedan «descartada» (no se borran: el analista puede deshacerlo) y salen del panel. No toca
+    lo que ya valoró el analista ni otras fuentes (dominios, infostealers…, que ya parten de una entidad)."""
+    peruanas = {"@" + str(h).lstrip("@").lower() for h in _cfg_referentes().get("cuentas_peru", [])}
     with _db_lock, db() as con:
         _tabla_ciber(con)
-        filas = [r for r in con.execute("SELECT id, cuenta, texto, caso FROM alertas_ciber").fetchall()
-                 if r[1].lower() in referentes and not evaluar_alerta_ciber(r[2], r[1].lower() in peruanas)]
+        filas = [r for r in con.execute("SELECT id, cuenta, texto, caso, entidades FROM alertas_ciber WHERE valoracion IS NULL").fetchall()
+                 if (r[1].startswith("@") or r[1] == "ransomware.live")
+                 and not (r[1].startswith("@") and json.loads(r[4] or "[]") and r[1].lower() not in
+                          {"@" + str(h).lstrip("@").lower() for h in _cfg_referentes().get("cuentas", [])})
+                 and not evaluar_alerta_ciber(r[2], r[1].lower() in peruanas or r[1] == "ransomware.live")]
         fuera, casos = [r[0] for r in filas], {r[3] for r in filas if r[3]}
         for i in fuera:
-            con.execute("DELETE FROM alertas_ciber WHERE id = ?", (i,))
-            con.execute("UPDATE items SET oculto = 1, bancos = '[]', ia_relevante = 0, "
-                        "ia_motivo = 'No toca al sistema financiero peruano' "
+            con.execute("UPDATE alertas_ciber SET valoracion = 'descartada', valorado_por = 'monitor', valorado = ?, "
+                        "motivo_valoracion = 'No trata de una entidad supervisada por la SBS' WHERE id = ?", (iso(ahora()), i))
+            con.execute("UPDATE items SET oculto = 1, ia_relevante = 0, "
+                        "ia_motivo = 'No trata de una entidad supervisada por la SBS' "
                         "WHERE id = ? AND COALESCE(corregido, 0) = 0 AND meta LIKE '%alerta_ciber%'", (i,))
     if fuera:
-        print(f"  Ciberseguridad: {len(fuera)} alerta(s) retiradas por no tocar al SF peruano", flush=True)
+        print(f"  Ciberseguridad: {len(fuera)} alerta(s) descartadas: no tratan de una entidad supervisada", flush=True)
     # un caso que se queda sin alertas válidas no sigue abierto (dic. 2026: informe multipaís de VECERT como «Seguros»)
     for caso in casos:
         with _db_lock, db() as con:
             quedan = con.execute(f"SELECT COUNT(*) FROM alertas_ciber WHERE caso = ? AND {VALIDA_SQL}", (caso,)).fetchone()[0]
             abierto = con.execute("SELECT 1 FROM casos WHERE id = ? AND estado = 'abierto'", (caso,)).fetchone()
         if not quedan and abierto:
-            caso_cerrar(caso, "Falso positivo: sus alertas ya no tocan al sistema financiero peruano (revisión automática)")
+            caso_cerrar(caso, "Falso positivo: sus alertas no tratan de una entidad supervisada por la SBS (revisión automática)")
 
 
 def _registrar_alertas(nuevas, al_panel=False):
@@ -7524,6 +7547,8 @@ def _avisar_ciber(alertas, cfg):
             or set(detectar_bancos(org, True)) & set(ents))
         victima = org if org and not propia else ", ".join(ents) or org or a["sector"]
         quien = (f"{org} ({', '.join(ents)})" if org and not propia and ents else victima)
+        if not org and not ents:  # víctima sin identificar: caso propio (21/12/2026: un instituto y un hospital se unieron
+            victima = f"{a['sector']} · {a['id']}"  # en «Seguros» y dos rumores distintos pasaron por «Corroborado»)
         tipo = re.search(r"\|\s*([^|]{3,40}?)\s*\|", a["texto"])
         resumen = re.sub(r"\s+", " ", a["texto"])[:300]
         # mismo caso mientras siga abierto (sin plazo: un incidente puede durar meses; lo cierra el analista)
@@ -8148,7 +8173,7 @@ def ciber_telegram_sesion():
                         continue
                     ev = evaluar_alerta_ciber(texto, True)
                     vig = _es_vigilado(d.name, usuario, texto)
-                    if not ev and vig:  # actor vigilado: se registra aunque no nombre al SF
+                    if not ev and vig and detectar_bancos(texto, True):  # actor vigilado: solo si nombra a una entidad
                         ev = {"entidades": detectar_bancos(texto, True), "organizacion": d.name[:60], "sector": "Actor vigilado"}
                     if ev:
                         out.append({"id": f"tgs:{d.id}:{m.id}", "texto": sin_datos_personales(texto),
@@ -8227,7 +8252,7 @@ def ciber_actores_x():
             if not alias:
                 continue
             ev = evaluar_alerta_ciber(it["texto"], alias not in solo_peru)
-            if not ev and alias in solo_peru:
+            if not ev and (alias in solo_peru or not detectar_bancos(it["texto"], True)):  # solo lo que toca a una entidad
                 continue
             ev = ev or {"entidades": detectar_bancos(it["texto"], True), "organizacion": str(alias)[:60], "sector": "Actor vigilado"}
             out.append({"id": it["id"], "texto": sin_datos_personales(it["texto"]), "url": it["url"], "fecha": it["fecha"],
@@ -8242,7 +8267,7 @@ def ciber_actores_x():
                 continue
             link = re.sub(r"^https?://[^/]+", "https://x.com", i.findtext("link", "")).split("#")[0]
             ev = evaluar_alerta_ciber(texto, alias not in solo_peru)
-            if not ev and alias in solo_peru:
+            if not ev and (alias in solo_peru or not detectar_bancos(texto, True)):  # solo lo que toca a una entidad
                 continue
             ev = ev or {"entidades": detectar_bancos(texto, True), "organizacion": str(alias)[:60], "sector": "Actor vigilado"}
             out.append({"id": "x:" + link.rsplit("/", 1)[-1], "texto": sin_datos_personales(texto), "url": link,
