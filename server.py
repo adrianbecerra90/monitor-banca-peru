@@ -7536,7 +7536,7 @@ def _avisar_ciber(alertas, cfg):
         return
     corte = iso(ahora() - timedelta(hours=cfg.get("notificar_horas", 24)))
     for a in alertas:
-        if a["fecha"] < corte or (a.get("sector") == "Actor vigilado" and not a.get("entidades")) or a.get("solo_reporte"):
+        if (a.get("detectada") or a["fecha"]) < corte or (a.get("sector") == "Actor vigilado" and not a.get("entidades")) or a.get("solo_reporte"):
             continue
         # la víctima identifica el caso; los reguladores etiquetados (SBS, BCRP…) no
         ents = [e for e in a["entidades"] if normalizar(e) not in NO_IDENTIFICAN] or a["entidades"]
@@ -8435,8 +8435,15 @@ def foros_leer_sitio(s):
     return "ok", alertas, items
 
 
-def _rlive_victima(texto, entidades):
-    """Busca la víctima en ransomware.live (público, sin Tor): (fecha de publicación, enlace público, tamaño) o None."""
+def _mismo_grupo(a, b):
+    """«Dire Wolf» y «direwolf», o «lockbit3» y «lockbit»: el mismo grupo con otra escritura."""
+    a, b = (re.sub(r"[^a-z0-9]", "", normalizar(x or "")) for x in (a, b))
+    return bool(a and b) and (a == b or (min(len(a), len(b)) >= 4 and (a in b or b in a)))
+
+
+def _rlive_victima(texto, entidades, grupo=None):
+    """Busca la víctima en ransomware.live (público, sin Tor): (fecha de publicación, enlace público, tamaño, grupo, captura)
+    o None. Con grupo, solo vale una publicación de ese grupo: la de otro es otro ataque."""
     m = re.search(r"(?:https?://)?(?:www\.)?([a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,})", texto or "", re.I)
     clave = (m.group(1).split(".")[0] if m else (entidades or [""])[0]).strip().lower()
     if len(clave) < 4:
@@ -8447,14 +8454,20 @@ def _rlive_victima(texto, entidades):
         return None
     for v in datos if isinstance(datos, list) else []:
         f = v.get("discovered") or v.get("attackdate")
-        if not f:
+        if not f or (grupo and not _mismo_grupo(v.get("group"), grupo)):
             continue
         dom, ataque = v.get("domain") or "", str(v.get("attackdate") or "")[:10]
-        enlace = (v.get("press") or {}).get("link") or (
+        enlace = (v.get("press") or {}).get("link") or url_segura(v.get("url")) or (
             "https://www.ransomware.live/id/" + base64.b64encode(f"{dom}@{ataque}".encode()).decode() if dom and ataque else "")
         return (datetime.fromisoformat(parse_fecha(f)), enlace, v.get("data_size") or "", v.get("group") or "",
                 v.get("screenshot") or "")
     return None
+
+
+def _sitio_victima(x):
+    """Dominio de la víctima, sin «https://» ni «www.», o ''."""
+    m = re.search(r"(?:https?://)?(?:www\.)?([a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,})", x or "", re.I)
+    return m.group(1).lower() if m else ""
 
 
 def _foros_filtrar_antiguas(s, est, alertas):
@@ -8467,28 +8480,44 @@ def _foros_filtrar_antiguas(s, est, alertas):
     with _db_lock, db() as con:
         con.execute("CREATE TABLE IF NOT EXISTS marcas (clave TEXT PRIMARY KEY, valor TEXT)")
         sembrado = con.execute("SELECT 1 FROM marcas WHERE clave = ?", (f"foro_sembrado|{s['id']}",)).fetchone()
+    with _db_lock, db() as con:
+        _tabla_ciber(con)
+        ya = {x[0] for x in con.execute("SELECT id FROM alertas_ciber WHERE cuenta = ?", (f"Foro {s['nombre']}",))}
     silenciar, quedan = [], []
     for a in alertas:
-        if not sembrado:
-            silenciar.append(a)
+        if a["id"] in ya:  # el sitio muestra siempre la misma lista: lo ya registrado no se vuelve a consultar
             continue
         if s["tipo"] == "filtracion":
-            v = _rlive_victima(a.get("organizacion") or a["texto"], a.get("entidades"))
+            # estos sitios no dicen cuándo publicaron: la fecha es la de ransomware.live, no la de la lectura (22/12/2026:
+            # Protecta, publicada por apt73 en 2024 y abril de 2026, salió con fecha de hoy)
+            v = _rlive_victima(a.get("organizacion") or a["texto"], a.get("entidades"), s["nombre"])
             if v:
                 fecha, enlace, tam, grupo, captura = v
                 if enlace:
                     a["url"] = enlace
                 if captura:
                     a["captura"] = captura
+                a["detectada"], a["fecha"] = a["fecha"], iso(fecha)
                 a["texto"] += f" · publicado el {fecha.astimezone(LIMA):%d/%m/%Y}" + (f" · {tam} declarados" if tam else "")
                 if ahora() - fecha > timedelta(days=7):
                     silenciar.append(a)
                     continue
-        quedan.append(a)
+            else:
+                a["texto"] += " · el sitio no indica la fecha de publicación"
+        (quedan if sembrado else silenciar).append(a)
     if silenciar:  # quedan en el registro (para el historial y la deduplicación), marcadas como ya notificadas
         _registrar_alertas(silenciar)
         with _db_lock, db() as con:
-            con.executemany("UPDATE alertas_ciber SET notificada = 1 WHERE id = ?", [(a["id"],) for a in silenciar])
+            previas = con.execute("SELECT organizacion, texto FROM alertas_ciber WHERE cuenta = 'ransomware.live'").fetchall()
+            for a in silenciar:
+                con.execute("UPDATE alertas_ciber SET notificada = 1 WHERE id = ?", (a["id"],))
+                # la misma víctima y el mismo grupo ya están en la lista: repetida, no una alerta aparte
+                sitio = _sitio_victima(a["organizacion"])
+                if sitio and any(sitio in (_sitio_victima(o), _sitio_victima(t.rsplit("Sitio:", 1)[-1])) and
+                                 _mismo_grupo((re.search(r"Grupo: ([^\n]+)", t) or [""] * 2)[1], s["nombre"]) for o, t in previas):
+                    con.execute("UPDATE alertas_ciber SET valoracion = 'repetida', valorado_por = 'monitor', valorado = ?, "
+                                "motivo_valoracion = 'Repite una alerta ya listada' WHERE id = ? AND valoracion IS NULL",
+                                (iso(ahora()), a["id"]))
     if not sembrado:
         _guardar_marca(f"foro_sembrado|{s['id']}", iso(ahora()))
     return quedan
