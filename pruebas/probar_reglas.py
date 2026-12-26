@@ -130,6 +130,17 @@ avisos += [("SBS etiquetada en una queja", srv._bancos_de(fila_(["Interbank", "S
            ("SBS solo etiquetada en una crítica", srv._bancos_de(fila_(["Interbank", "SBS"], "Los odio @interbank @SBSPERU", 0)), ["Interbank"]),
            ("crítica a la SBS", srv._bancos_de(fila_(["Interbank", "SBS"], "@interbank ¿y dónde está la SBS?", 0)), ["Interbank", "SBS"]),
            ("sigue: 20 a 25 usuarios", srv._crecio(25, 20), False), ("sigue: 20 a 31 usuarios", srv._crecio(31, 20), True)]
+for texto, fuente, espera in [
+        ("El incidente contra Interbank evidencia los desafíos ante el uso de inteligencia artificial https://www.medio.com/nota", "X", "noticia"),
+        ("Interbank reconoce que sufrió un ataque con IA", "YouTube", "noticia"),
+        ("¡INTERBANK PODRÍA RECIBIR MULTA DE S/357,500! El BCRP advirtió que no reportó el ciberataque", "X", "reaccion"),
+        ("Los influencers del Interbank mientras hackeaban el banco…", "X", "reaccion"),
+        ("tmr otra vez no funciona interbank", "X", "queja"), ("No se puede pagar plin de Interbank desde yape", "X", "queja"),
+        ("la app de @interbank sigue SIN FUNCIONAR, no dicen si los han hackeado", "X", "queja"),
+        ("Interbank, arreglen su aplicación. Estoy en el extranjero y no puedo acceder a mi cuenta", "X", "queja"),
+        ("después de su hackeo han hecho uso de mi cuenta de ahorros", "X", "queja"), ("se cayó interbank?", "X", "queja"),
+        ("Hola Arturo, también hay problemas para entrar al aplicativo del BCP. Te informo que somos muchos afectados", "YouTube comentario", "queja")]:
+    avisos.append(("naturaleza · " + texto, srv.naturaleza(texto, {"tipo": "comentario"} if "comentario" in fuente else {}, "alguien", fuente), espera))
 _fen = lambda txt, p="Huaico", lugar=None: [{"peligro": p, "nivel": "Grave", "noticias": [{"texto": txt}], "indeci": [{"lugar": lugar}] if lugar else []}]
 _ya = srv._fen_estado(_fen("Huaico en Puno deja desaparecidos"))
 avisos += [("FEN · seguimiento", srv._fen_es_nuevo(_ya, _fen("Rescatan cuerpos tras huaico en Puno")), False),

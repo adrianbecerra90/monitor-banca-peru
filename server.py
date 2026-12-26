@@ -23,6 +23,7 @@ Panel web en http://localhost:8765
 
 import base64
 import csv
+import functools
 import gc
 import glob
 import gzip
@@ -4643,7 +4644,7 @@ def resumen_semanal_avisos():
 
 
 # Dos medidas que no se mezclan: quejas (riesgo operacional) y críticas sin incidente (riesgo reputacional)
-MEDIDAS_PICO = {"quejas": "es_queja = 1", "criticas": "sentimiento = 'negativo' AND es_queja = 0"}
+MEDIDAS_PICO = {"quejas": "es_queja = 1", "criticas": "sentimiento = 'negativo'"}  # más _cuenta_medida
 
 
 def _tramo(t, minutos):
@@ -4659,11 +4660,11 @@ def _umbrales_por_tramo(clave_fn, dias=7, medida="quejas", minutos=30):
     fin = _tramo(ahora(), minutos)
     ini = fin - timedelta(days=dias)
     with _db_lock, db() as con:
-        filas = con.execute(f"SELECT id, fuente, bancos, autor, fecha, texto, es_queja, categorias FROM items WHERE oculto = 0 AND {MEDIDAS_PICO[medida]} "
+        filas = con.execute(f"SELECT id, fuente, bancos, autor, fecha, texto, es_queja, categorias, sentimiento, meta FROM items WHERE oculto = 0 AND {MEDIDAS_PICO[medida]} "
                             "AND fecha >= ? AND fecha < ? AND meta NOT LIKE '%\"tipo\": \"post_oficial\"%'", (iso(ini), iso(fin))).fetchall()
     cuentas = {}
     for r in filas:
-        if _origen(r["id"], r["fuente"]) not in disp:
+        if _origen(r["id"], r["fuente"]) not in disp or not _cuenta_medida(r, medida):
             continue
         h = _tramo(datetime.fromisoformat(r["fecha"]), minutos)
         for k in clave_fn(r):  # usuarios distintos por tramo, como se mide el pico
@@ -5205,7 +5206,7 @@ def _evento_registrar(medida, k, nivel, usuarios, origen, puede_reabrir=True):
             _EVENTOS["abiertos"][clave] = {"medida": medida, "entidad": k, "origen": origen, "inicio": t, "nivel": nivel,
                                            "nivel_max": nivel, "usuarios_aviso": usuarios, "max_usuarios": usuarios,
                                            "ultimo_aviso": t, "ultima_actividad": t, "caso": caso,
-                                           "antecedente": antecedente}
+                                           "antecedente": antecedente, "sigue_avisado": previo.get("sigue_avisado")}
             _guardar_eventos()
             return "apertura"
         ev["ultima_actividad"] = t
@@ -5239,20 +5240,29 @@ def _acumulado_evento(ev, desde=None):
     desde = desde or datetime.fromtimestamp(ev["inicio"], LIMA) - timedelta(minutes=ventana)
     disp = fuentes_disponibles()
     with _db_lock, db() as con:
-        filas = con.execute(f"SELECT id, fuente, bancos, autor, fecha, meta, texto, es_queja, categorias FROM items WHERE oculto = 0 AND "
+        filas = con.execute(f"SELECT id, fuente, bancos, autor, fecha, meta, texto, es_queja, categorias, sentimiento FROM items WHERE oculto = 0 AND "
                             f"{MEDIDAS_PICO[ev['medida']]} AND fecha >= ? AND fecha <= ?", (iso(desde), iso(ahora()))).fetchall()
     n, autores, fuentes, fechas = 0, set(), set(), []
     dueno = dueno_plin()
+    ev["ajenas"] = 0
     for r in filas:
         if _origen(r["id"], r["fuente"]) not in disp or not _es_de_usuario(json.loads(r["meta"] or "{}")):
             continue
         if ev["entidad"] != "Total" and not _es_de_entidad(ev["entidad"], _bancos_de(r), dueno):
+            continue
+        if not _cuenta_medida(r, ev["medida"]):
+            ev["ajenas"] += ev["medida"] == "quejas"  # noticias y reacciones: se informan aparte
             continue
         n += 1
         autores.add((r["autor"] or r["id"]).lower())
         fuentes.add(r["fuente"])
         fechas.append(datetime.fromisoformat(r["fecha"]))
     return n, len(autores), sorted(fuentes), (min(fechas) if fechas else None), (max(fechas) if fechas else None)
+
+
+def _texto_ajenas(ev):
+    n = ev.get("ajenas") or 0
+    return f"\nAparte, sin contar como quejas: {n} noticias o reacciones a noticias." if n else ""
 
 
 def _texto_duracion(primera, ultima):
@@ -5300,7 +5310,8 @@ def _seguir_eventos(medida):
             texto = (f"{_texto_duracion(primera, ultima)[0].upper() + _texto_duracion(primera, ultima)[1:]}, {usuarios} "
                      f"usuarios. Sin {nombre} nuevas desde las {fin:%H:%M}.\nLa entidad no confirmó el restablecimiento. "
                      f"Total: {n} {nombre}{' (' + ', '.join(fuentes) + ')' if fuentes else ''}; máximo "
-                     f"{ev['max_usuarios']} usuarios en {cfg.get('pico_ventana_min', 30)} min. Nivel máximo: {ev['nivel_max']}.")
+                     f"{ev['max_usuarios']} usuarios en {cfg.get('pico_ventana_min', 30)} min. Nivel máximo: {ev['nivel_max']}."
+                     + _texto_ajenas(ev))
             _avisar_evento(titulo, texto, "Cierre de evento", "Informativo", prioridad="default",
                            etiquetas="white_check_mark", caso=ev.get("caso"), huella={"tipo": "cierre"})
         elif ev.get("base_aviso") != ev["ultimo_aviso"]:  # primera revisión tras un aviso: acumulado contra el que se compara
@@ -5321,7 +5332,8 @@ def _seguir_eventos(medida):
             texto = (f"Evento abierto: {_texto_duracion(primera, ultima) or 'sin quejas de usuarios aún'}. Acumulado: "
                      f"{n} {nombre} de {usuarios} usuarios distintos{' (' + ', '.join(fuentes) + ')' if fuentes else ''}; "
                      f"en el aviso anterior eran {ev.get('usuarios_sigue') or 0}."
-                     f"\nNivel: {ev['nivel']}; máximo {ev['max_usuarios']} usuarios en {cfg.get('pico_ventana_min', 30)} min.")
+                     f"\nNivel: {ev['nivel']}; máximo {ev['max_usuarios']} usuarios en {cfg.get('pico_ventana_min', 30)} min."
+                     + _texto_ajenas(ev))
             _avisar_evento(titulo, texto, "Pico de quejas" if medida == "quejas" else "Pico de menciones críticas",
                            ev["nivel"], caso=ev.get("caso"), huella={"tipo": "recordatorio", "usuarios": usuarios, "fuentes": fuentes})
 
@@ -5586,14 +5598,14 @@ def _senales_caida(b, desde_cierre=None):
                     not any(int(a) < anio for a in re.findall(r"\b(20[12]\d)\b", r["texto"] or "")):
                 prensa.append(r)
         elif r["es_queja"] and "App / canales caídos" in (r["categorias"] or "") and r["fecha"] >= iso(t - timedelta(minutes=60)) \
-                and _es_de_usuario(meta) and not _solo_ataque(r["texto"]):
+                and _es_de_usuario(meta) and naturaleza(r["texto"], meta, r["autor"], r["fuente"]) == "queja":
             quejas.append(r)
     return quejas, oficial, prensa
 
 
 # comentario o nota sobre un ciberataque que no dice que el servicio esté fallando ahora
 HABLA_ATAQUE = re.compile(r"\b(hacke\w*|jacke\w*|hacker\w*|ciber\s?ataque\w*|ataque\w* (informatic\w*|cibernetic\w*|digital\w*|con ia)|"
-                          r"ciberseguridad|ciberdelincuen\w*|ransomware|ciberincidente\w*)\b")
+                          r"amenaza\w* (digital|informatic|cibernetic)\w*|ciberseguridad|ciberdelincuen\w*|ransomware|ciberincidente\w*)\b")
 FALLA_AHORA = re.compile(r"\b(no (me |nos |les? |se )?(puedo|podemos|puede[n]?|deja[n]?|funciona[n]?|abre[n]?|carga[n]?|entra[n]?|permite[n]?|"
                          r"responde[n]?|reconoce|ingresa|sirve)|sigue[n]? (caid|sin|fallando|fuera)\w*|continua[n]? (caid|sin|suspendid)\w*|"
                          r"esta[n]? (caid|fallando|fuera)\w*|se (cayo|cae|ha caido|volvio a caer)|otra vez (caid|se cayo)\w*|caid[oa]s? (otra vez|de nuevo)|"
@@ -5603,6 +5615,66 @@ FALLA_AHORA = re.compile(r"\b(no (me |nos |les? |se )?(puedo|podemos|puede[n]?|d
 def _solo_ataque(texto):
     t = normalizar(texto or "")
     return bool(HABLA_ATAQUE.search(t)) and not FALLA_AHORA.search(t)
+
+
+# ---- Queja, noticia o reacción (25/12/2026, pedido del analista: «una cosa son quejas y otras noticias y reacciones frente
+# a noticias»). La IA marca es_queja también en las notas y comentarios sobre una falla, un ataque o una multa; para abrir,
+# sostener o escalar un caso de quejas solo cuenta quien reporta un problema propio o que el servicio falla ahora.
+VIVENCIA = re.compile(
+    r"\b(no (me|nos) (deja|llega|carga|abre|funciona|permite|atiende|responde|devuelve|reconoce|aparece|entra|sale|dan|solucion)\w*|"
+    r"no (puedo|podemos|logro|consigo|he podido|pude) (?!creer|imagin|entender|dejar de)\w+|no se puede (pagar|yapear|transferir|entrar|ingresar|usar|retirar|abrir|hacer|plinear)|"
+    r"me (cobr|descont|debit|bloque|sac|rob|quit|vaci|estaf|rechaz|sale error|bota|cargaron|hicieron un cargo)\w*|"
+    r"(mi|mis) (plata|dinero|cuenta|cuentas|tarjeta|tarjetas|app|aplicativo|sueldo|saldo|ahorros|pago|pagos|transferencia|yape|plin|clave|token|chanchito|deposito|interbank|bcp|bbva|prestamo|credito|cts|reclamo)|"
+    r"(quiero|necesito|estoy (tratando|intentando)|intento|trato de) (retirar|pagar|entrar|ingresar|transferir|sacar|usar|yapear|abrir|hacer)\w*|"
+    r"devuelvan(me|nos)|arreglen|solucionen|(llevo|llevamos) (mas de )?\w+ (hora|dia|semana|minuto)s?|sigo (sin|esperando)|seguimos sin|sin poder \w+|"
+    r"como (hago|hacemos|puedo) para|(me|nos) (malogra|arruina|jod|fregar|friega|tiene[n]? (sin|imposib)|deja(ron|n)? (sin|en|colgad))\w*|imposibilitad\w*|estoy sin|(hoy|ayer|ahora) sin (gasolina|desayuno|almuerzo|plata|efectivo)|hace \w+ (horas|dias) (que )?(no|espero|estoy))\b")
+FALLA_VIVA = re.compile(  # el servicio falla ahora
+    r"\b(otra vez (caid|se cayo|no|sin|interbank|yape|bcp|bbva|plin)\w*|de nuevo (se cayo|caid|no)\w*|(se cayo|caid[oa]|fallando|falla|no funciona|no carga|no abre) (de nuevo|otra vez|hoy|ahora)|"
+    r"(ahora|hoy|sigue|siguen|continua|continuan|todavia|aun) (no (funciona|carga|abre|deja|hay|se puede)\w*|sin (sistema|servicio|funcionar|linea|poder)|caid\w*|fallando|con (fallas|problemas))|"
+    r"no (funciona|carga|abre|responde|sirve|entra|esta funcionando|estan funcionando)n?|sin que funcione|(el )?problema persiste|esta[n]? (caid|fallando|malograd|lent|colgad)\w*|"
+    r"hay problemas (para|con)|a alguien (mas )?(no )?le|soy (el|la) unic[oa])\b")
+FALLA_DICHA = re.compile(r"\b(se (cayo|cae|colgo|ha caido|volvio a caer)|sin (sistema|servicio)|fuera de servicio|que (pasa|paso) con (la app|el app|yape|plin|interbank|el bcp|bcp|bbva))\b")
+CONTEXTO_NOTICIA = re.compile(
+    r"\b(ciber\w*|vulnerad\w*|hacke\w*|jacke\w*|hacker\w*|ransomware|ataque\w*|inteligencia artificial|ia|agentes? de ia|amenaza digital|sbs|bcrp?|indecopi|superintenden\w*|regulador\w*|supervisor\w*|"
+    r"congreso|comision de economia|multa\w*|sancion\w*|investiga\w*|comunicado\w*|prensa|noticia\w*|reportaje|entrevista|influencers?|marketing|"
+    r"segun|informo|confirmo|reconocio|admitio|atribuye|revela|asegura|afirma|advirtio|exige|evalua|"
+    r"(domingo|lunes|martes|miercoles|jueves|viernes|sabado) \d+|\d{1,2} de (enero|febrero|marzo|abril|mayo|junio|julio|agosto|setiembre|septiembre|octubre|noviembre|diciembre)|"
+    r"(la|esta|su|una) (caida|interrupcion|falla)|las fallas|caidas masivas|(por|mas de|durante) \w+ (dias|horas)|la semana pasada|20[12]\d|por que se (cayo|cayeron|apago)|que paso (realmente|con))\b")
+TITULAR = re.compile(r"^\W*#?(urgente|atencion|ultimo|alerta|noticia|politica|economia|enportada|nacional|video|navidad|ahora)\b\s*\W|^[^|]{2,40}\|\s|\[short\]|#shorts?\b|^publicacion de |^caso \w+", re.I)
+
+
+def naturaleza(texto, meta, autor="", fuente=""):
+    """'queja' (le pasa a quien escribe, o el servicio falla ahora), 'noticia' (medio, video o titular) o 'reaccion' (opina
+    sobre una noticia o una falla pasada). Ante la duda, queja: es peor perder una falla que contar una opinión."""
+    tipo = (meta or {}).get("tipo")
+    if tipo in ("noticia", "alerta_ciber") or fuente == "Noticias" or _es_medio(autor):
+        return "noticia"
+    return _naturaleza_texto(texto or "", tipo == "comentario", fuente)
+
+
+@functools.lru_cache(maxsize=12000)  # los picos releen los últimos 7 días cada 5 min
+def _naturaleza_texto(texto, comentario, fuente):
+    t = re.sub(r"https?://\S+", " ", normalizar(texto or ""))
+    vive, viva, contexto = VIVENCIA.search(t), FALLA_VIVA.search(t), CONTEXTO_NOTICIA.search(re.sub(r"@\w+", " ", t))
+    if fuente in ("YouTube", "LinkedIn", "Web") and not comentario:  # el título de un video, un artículo o una página
+        return "noticia"
+    if vive:
+        return "queja"
+    enlace = re.search(r"https?://(?!t\.co|pic\.|x\.com|twitter)\S+", texto or "")
+    if TITULAR.search(t) and contexto or enlace and (contexto or not (viva or FALLA_DICHA.search(t))):
+        return "noticia"
+    if contexto and not viva and (HABLA_ATAQUE.search(t) or not FALLA_DICHA.search(t)):
+        return "reaccion"
+    return "queja"
+
+
+def _cuenta_medida(r, medida):
+    """¿La fila cuenta para la medida? Quejas: solo la que reporta un problema. Críticas: lo negativo que no es queja, y
+    las reacciones a noticias que la IA marcó como queja. Las noticias no cuentan en ninguna: van como prensa."""
+    if not r["es_queja"]:
+        return medida == "criticas" and r["sentimiento"] == "negativo"
+    n = naturaleza(r["texto"], json.loads(r["meta"] or "{}"), r["autor"], r["fuente"])
+    return n == "queja" if medida == "quejas" else n == "reaccion" and r["sentimiento"] == "negativo"
 
 
 _TEMPRANA = {}  # entidad → última señal temprana (time.time)
@@ -5657,11 +5729,14 @@ def evaluar_caida_en_vivo(b):
     if ev.get("tipo_ev") != "interrupcion" and any(_solo_ataque(r["texto"]) for r in prensa) and \
             (cerrado.get("caso") or ev.get("antecedente") or _hubo_caso(clave)):
         prensa = [r for r in prensa if not _solo_ataque(r["texto"])]
+    # tres clientes con la falla y una corroboración independiente (monitor de caídas o prensa) bastan, como dos redes
+    # (25/12/2026: Interbank en el extranjero y Negocios, con @statusisdown)
     q30 = [r for r in quejas if r["fecha"] >= iso(ahora() - timedelta(minutes=30))]
     usuarios30 = {(r["autor"] or "").lower() for r in q30}
     redes = {r["fuente"] for r in q30}
     umbral = calibrar_umbrales_caida().get(b, 4)
-    amplio = (len(q30) >= umbral and len(usuarios30) >= 3) or (len(redes) >= 2 and len(usuarios30) >= 3)
+    masivo = len(usuarios30) >= 3 and (len(q30) >= umbral or len(redes) >= 2)
+    amplio = masivo or (len(usuarios30) >= 3 and bool(prensa))
     if not ev and not (amplio or oficial or prensa):
         _senal_temprana(b, quejas, umbral, cerrado, t)
         return
@@ -5672,6 +5747,8 @@ def evaluar_caida_en_vivo(b):
     sigue = [r for r in prensa if PRENSA_SIGUE.search(normalizar(r["texto"] or ""))
              and not AVISO_RESTABLECIDO.search(normalizar(r["texto"] or ""))] \
         if not ev and cerrado.get("caso") and cerrado.get("cerrado") and t - cerrado["cerrado"] < 24 * 3600 else []
+    if sigue and t - (cerrado.get("sigue_avisado") or 0) < 24 * 3600:
+        sigue = []  # que la prensa siga contando la misma falla se avisa una vez al día, no con cada nota
     if not ev and cerrado.get("cerrado") and t - cerrado["cerrado"] < 24 * 3600 and not (amplio or oficial or sigue):
         return
     textos = normalizar(" ".join((r["texto"] or "") for r in quejas + oficial + prensa))
@@ -5691,7 +5768,7 @@ def evaluar_caida_en_vivo(b):
     if sistemico:
         impacto = "Alto"
     elif critico and amplio:
-        impacto = "Alto" if duracion > 60 else "Medio-alto"
+        impacto = "Alto" if duracion > 60 and masivo else "Medio-alto"  # con pocos usuarios, la duración sola no lo hace crítico
     elif critico:
         impacto = "Medio"
     else:
@@ -5710,8 +5787,8 @@ def evaluar_caida_en_vivo(b):
     ejemplos = "\n".join(f"· {r['fuente']} · {r['autor']}: {re.sub(r'\\s+', ' ', r['texto'] or '')[:160]}"
                          for r in (oficial[-1:] + prensa[-1:] + q30[-3:]))
     if not ev:
-        if not nivel:
-            return
+        if not nivel or not (q30 or oficial or critico):
+            return  # una nota de prensa sin ningún cliente afectado, en un servicio secundario, es noticia y no caída
         reabre = _reabre_caso(cerrado, t, cfg)
         with _EVENTOS["lock"]:
             if reabre:
@@ -5740,7 +5817,8 @@ def evaluar_caida_en_vivo(b):
             e.update(tipo_ev="interrupcion", estado=estado, certeza=certeza, impacto=impacto, nivel=nivel,
                      nivel_max=max([e.get("nivel_max") or nivel, nivel], key=lambda n: RANGO_NIVEL.get(n, 0)),
                      primera=iso(primera), pico30=len(q30), usuarios_aviso=len(usuarios30), ultimo_aviso=t,
-                     ultima_actividad=t if q30 or oficial else e.get("ultima_actividad", t))
+                     ultima_actividad=t if q30 or oficial else e.get("ultima_actividad", t),
+                     sigue_avisado=t if sigue else cerrado.get("sigue_avisado"))
             _guardar_eventos()
             caso = e.get("caso")
         caso_nivel(caso, nivel)
@@ -5757,6 +5835,7 @@ def evaluar_caida_en_vivo(b):
     if q30 or oficial:
         ev["ultima_actividad"] = t
     ev["pico30"] = max(ev.get("pico30", 0), len(q30))
+    ev["max_usuarios"] = max(ev.get("max_usuarios") or 0, len(usuarios30))
     rango = lambda n: RANGO_NIVEL.get(n, 0)
     if RANGO_CERTEZA[certeza] > RANGO_CERTEZA.get(ev.get("certeza", "usuarios"), 0):
         cambios.append(("Confirmado", f"certeza: {TXT_CERTEZA[certeza]}"))
@@ -5879,6 +5958,9 @@ def avisar_graves(nuevos):
                 continue
         if not (grave or oficial or caida):
             continue
+        if not medio and not oficial and \
+                naturaleza(n.get("texto"), {"tipo": n.get("tipo")}, n.get("autor"), n.get("fuente")) != "queja":
+            continue  # un video, un titular o una opinión sobre la noticia no es un cliente con un problema
         if caida or oficial or (medio and caida):
             if not any(_sin_interrupcion(b) for b in n.get("bancos") or []):
                 for b in n.get("bancos") or []:
@@ -5964,21 +6046,22 @@ def _revisar_pico(cfg, medida):
     disp = fuentes_disponibles()
     desde_v = iso(ahora() - timedelta(minutes=minutos))
     with _db_lock, db() as con:
-        recientes = con.execute("SELECT id, fuente, bancos, autor, sentimiento, es_queja, categorias, texto FROM items "
+        recientes = con.execute("SELECT id, fuente, bancos, autor, sentimiento, es_queja, categorias, texto, meta FROM items "
                                 "WHERE oculto = 0 AND fecha >= ? AND fecha <= ? "
                                 "AND meta NOT LIKE '%\"tipo\": \"post_oficial\"%'", (desde_v, iso(ahora()))).fetchall()
     usuarios_k, contexto = {}, {}
     for r in recientes:
         if _origen(r["id"], r["fuente"]) not in disp:
             continue
-        cuenta = bool(r["es_queja"]) if medida == "quejas" else (r["sentimiento"] == "negativo" and not r["es_queja"])
+        cuenta = _cuenta_medida(r, medida)
+        queja = cuenta if medida == "quejas" else _cuenta_medida(r, "quejas")
         for k in clave_fn(r):
             c = contexto.setdefault(k, {"total": 0, "casos": 0, "quejas": 0, "foco": {}})
             c["total"] += 1
             if cuenta:  # se cuentan usuarios distintos: alguien que publica 5 veces no es un pico
                 usuarios_k.setdefault(k, set()).add((r["autor"] or r["id"]).lower())
                 c["casos"] += 1
-            if r["es_queja"]:
+            if queja:
                 c["quejas"] += 1
                 for cat in json.loads(r["categorias"] or "[]"):
                     if cat in FOCO:
