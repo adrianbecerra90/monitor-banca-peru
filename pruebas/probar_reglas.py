@@ -110,7 +110,36 @@ ajenos = [{**fila(50 - i * 10, "u%d" % i, t, fuente=f), "_bancos": ["Interbank",
 if srv.evaluar_interrupcion("BBVA Perú", ajenos, H) is not None or \
         (srv.evaluar_interrupcion("Interbank", ajenos, H) or {}).get("nivel") != "Crítico":
     fallos.append("interrupción · la caída de Interbank no debe contar para BBVA")
-total = len(casos["entidades"]) + len(casos["cita"]) + len(casos["ciber"]) + len(casos.get("prensa", [])) + \
+# 25/12/2026 · auditoría de avisos: reaperturas, comentarios sobre un ataque, SBS etiquetada, «Sigue» y FEN repetido
+avisos = []
+_t, _h = datetime.now(timezone.utc).timestamp(), 3600
+for nombre, abierto, cerrado, extra, espera in [
+        ("recaída a las 3 h", 5, 3, {}, True), ("vuelve a las 11 h", 23, 11, {}, False),
+        ("vuelve a las 3 h de un caso de 5 días", 117, 3, {}, False), ("recaída tras el restablecimiento", 8, 2, {"restablecido": _t - 2 * _h}, True)]:
+    id_ = srv.caso_abrir("Interbank", "prueba", "prueba|" + nombre, "Medio", fecha=datetime.fromtimestamp(_t - abierto * _h, timezone.utc))
+    avisos.append((nombre, srv._reabre_caso({"caso": id_, "cerrado": _t - cerrado * _h, **extra}, _t, {}), espera))
+for texto, espera in [("Nadie desconecta sus servidores por un hackeo cualquiera", True),
+                      ("Interbank: BCR determina que el banco no activó el protocolo ante el ciberataque", True),
+                      ("La caída de Interbank fue un ciberataque con IA", True),
+                      ("No puedo entrar a la app, seguro los hackearon", False), ("Interbank sigue caído tras el ciberataque", False),
+                      ("no funciona la app de Interbank", False)]:
+    avisos.append(("ataque · " + texto, srv._solo_ataque(texto), espera))
+fila_ = lambda bancos, texto, queja: {"bancos": json.dumps(bancos), "texto": texto, "es_queja": queja, "categorias": "[]"}
+avisos += [("SBS etiquetada en una queja", srv._bancos_de(fila_(["Interbank", "SBS"], "@interbank me cobraron doble @SBSPERU", 1)), ["Interbank"]),
+           ("queja solo de la SBS", srv._bancos_de(fila_(["SBS"], "la SBS no responde mi reclamo", 1)), ["SBS"]),
+           ("SBS solo etiquetada en una crítica", srv._bancos_de(fila_(["Interbank", "SBS"], "Los odio @interbank @SBSPERU", 0)), ["Interbank"]),
+           ("crítica a la SBS", srv._bancos_de(fila_(["Interbank", "SBS"], "@interbank ¿y dónde está la SBS?", 0)), ["Interbank", "SBS"]),
+           ("sigue: 20 a 25 usuarios", srv._crecio(25, 20), False), ("sigue: 20 a 31 usuarios", srv._crecio(31, 20), True)]
+_fen = lambda txt, p="Huaico", lugar=None: [{"peligro": p, "nivel": "Grave", "noticias": [{"texto": txt}], "indeci": [{"lugar": lugar}] if lugar else []}]
+_ya = srv._fen_estado(_fen("Huaico en Puno deja desaparecidos"))
+avisos += [("FEN · seguimiento", srv._fen_es_nuevo(_ya, _fen("Rescatan cuerpos tras huaico en Puno")), False),
+           ("FEN · segundo huaico", srv._fen_es_nuevo(_ya, _fen("Un segundo huaico golpea Puno")), True),
+           ("FEN · otro distrito", srv._fen_es_nuevo(_ya, _fen("x", lugar="Acora")), True),
+           ("FEN · otro peligro", srv._fen_es_nuevo(_ya, _fen("x", "Inundación")), True)]
+for nombre, r, espera in avisos:
+    if r != espera:
+        fallos.append(f"avisos · {nombre} → {r}, se esperaba {espera}")
+total = len(avisos) + len(casos["entidades"]) + len(casos["cita"]) + len(casos["ciber"]) + len(casos.get("prensa", [])) + \
     len(casos.get("nivel_ciber", [])) + len(interrupciones) + 1 + 5 + \
     sum(len(casos.get(k, [])) for k in ("respuesta", "prensa_sigue", "habla_ciber", "filtro_ciber", "falla_de")) + 1
 print(f"Casos fijos: {total - len(fallos)}/{total} correctos")

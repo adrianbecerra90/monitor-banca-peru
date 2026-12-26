@@ -188,6 +188,9 @@ MIGRACIONES_REGLAS = {
     # pausa p90 entre quejas dentro de una caída fue 37 min y X llega con ~11 min de retraso); la SBS no tiene
     # interrupciones, solo quejas o riesgo reputacional
     "cierre-90-2026-11-20": {"notificaciones": {"cierre_min": 90, "sin_interrupcion": ["SBS"]}},
+    # 25/12/2026 (auditoría de avisos): un caso solo se reabre si la falla vuelve antes de 6 h y empezó hace menos de 24 h
+    # (se encadenaban hasta 5 días: 10 de 15 reaperturas en 21 días eran episodios nuevos)
+    "reapertura-6h-2026-12-25": {"notificaciones": {"reabrir_horas": 6, "reabrir_max_horas": 24}},
     # 17/11/2026: el analista pide usar siempre el 95 % de cada cupo gratuito, repartido parejo en el mes
     "cuotas-95-2026-11-17": {"config_set": {"tiktok_rapid.max_llamadas_mes": 285, "linkedin_api.max_creditos_mes": 47,
                                             "scrapedo.max_creditos_mes": 950, "rapidapi.max_llamadas_mes": 95,
@@ -4085,8 +4088,8 @@ def _aporta(caso, h):
     with _db_lock, db() as con:
         _tabla_huellas(con)
         r = con.execute("SELECT huella, fecha FROM huellas_avisos WHERE caso = ?", (caso,)).fetchone()
-    # 17/12/2026 (pedido del analista: todo evento concreto se avisa): un pico que crece o escala y un «Sigue» de un
-    # evento con quejas en los últimos 15 min siempre suenan; ya traen su propio freno (fases del pico, máx. 3 «Sigue»).
+    # 17/12/2026 (pedido del analista: todo evento concreto se avisa): un pico que crece o escala siempre suena. El
+    # «Sigue» llega aquí solo si los usuarios crecieron (_crecio en _seguir_eventos; 25/12/2026) y como máximo 3 veces.
     # Antes se retenían comparando los usuarios de la ventana de 30 min con el acumulado del caso y se perdían olas nuevas.
     if h.get("tipo") in ("cierre", "ciber", "pico", "recordatorio"):
         return True, {"cierre": "cierre", "ciber": "ciberseguridad (ya filtrado por estado)",
@@ -4108,7 +4111,7 @@ def _aporta(caso, h):
     if h.get("comunicado") and not p.get("comunicado"):
         return True, "comunicado de la entidad"
     u, pu = h.get("usuarios") or 0, p.get("usuarios") or 0
-    if u >= 1.5 * pu and u - pu >= 10:
+    if _crecio(u, pu):
         return True, f"usuarios {pu} → {u}"
     return False, f"sin novedad frente al aviso de las {cuando}"
 
@@ -4799,7 +4802,7 @@ INACTIVIDAD = "Cerrado por inactividad"
 
 def cerrar_casos_inactivos():
     """Ciberseguridad: un caso sin novedades en 'casos_inactividad_dias' (30) se cierra solo, sin avisar a nadie. Si
-    luego llega una alerta nueva de la misma entidad y clase, se reabre (caso_reabrir_inactivo)."""
+    luego llega una alerta nueva de la misma entidad y clase, abre un caso nuevo que cita los anteriores."""
     dias = CONFIG.get("ciber", {}).get("casos_inactividad_dias", 30)
     corte = iso(ahora() - timedelta(days=dias))
     with _db_lock, db() as con:
@@ -4818,19 +4821,29 @@ def cerrar_casos_inactivos():
         print(f"Casos cerrados por inactividad: {', '.join(viejos)}", flush=True)
 
 
-def caso_reabrir_inactivo(clave):
-    """Una novedad (alerta nueva) reabre el último caso de la misma clave que se había cerrado por inactividad.
-    Los que cerró el analista no se reabren solos: la novedad abre un caso nuevo."""
+def _mismo_incidente(con, caso, a, clase):
+    """¿La alerta es del incidente de ese caso? Un incidente nuevo de la misma entidad abre otro caso: si la alerta está a
+    más de 'mismo_incidente_dias' (10) de todas las del caso (dic. 2026: la venta de tarjetas del 19/11 y el ataque a
+    Págalo.pe del 8/12 quedaron en uno solo). Los dominios que imitan y los infostealers son seguimientos continuos."""
+    if clase != "Incidente":
+        return True
+    f = [x[0] for x in con.execute(f"SELECT fecha FROM alertas_ciber WHERE caso = ? AND id != ? AND {VALIDA_SQL}", (caso, a["id"]))]
+    if not f:
+        f = [x[0] for x in con.execute("SELECT apertura FROM casos WHERE id = ?", (caso,))]
+    margen = timedelta(days=CONFIG.get("ciber", {}).get("mismo_incidente_dias", 10))
+    t = datetime.fromisoformat(a.get("fecha") or iso(ahora()))
+    return any(abs(t - datetime.fromisoformat(x)) <= margen for x in f)
+
+
+def caso_ciber_abierto(clave, a, clase):
+    """El caso abierto más reciente con esa clave que trata del mismo incidente que la alerta."""
     with _db_lock, db() as con:
         _tabla_casos(con)
-        r = con.execute("SELECT id, notas FROM casos WHERE clave = ? AND estado = 'cerrado' AND cierre_motivo LIKE ? "
-                        "ORDER BY cierre DESC LIMIT 1", (clave, INACTIVIDAD + "%")).fetchone()
-        if not r:
-            return None
-        nota = f"Reabierto el {ahora().astimezone(LIMA):%d/%m/%Y %H:%M} por una alerta nueva (estaba cerrado por inactividad)."
-        con.execute("UPDATE casos SET estado = 'abierto', cierre = NULL, cierre_motivo = NULL, notas = ?, actualizado = ? "
-                    "WHERE id = ?", (((r[1] + "\n") if r[1] else "") + nota, iso(ahora()), r[0]))
-    return r[0]
+        _tabla_ciber(con)
+        for r in con.execute("SELECT id FROM casos WHERE clave = ? AND estado = 'abierto' ORDER BY apertura DESC", (clave,)).fetchall():
+            if _mismo_incidente(con, r[0], a, clase):
+                return r[0]
+    return None
 
 
 def caso_nivel(id_, nivel):
@@ -4910,18 +4923,23 @@ def caso_ciber_relacionado(a, clase):
         _tabla_ciber(con)
         casos = [dict(r) for r in con.execute("SELECT id, entidad, clave FROM casos WHERE estado = 'abierto' AND clave LIKE ?",
                                               (f"ciber|%|{clase}",))]
+        mejor = (0, "", None)  # gana el caso que nombra a la víctima en su título; luego, el que la tiene en sus alertas
         for c in casos:
+            if not _mismo_incidente(con, c["id"], a, clase):
+                continue
             textos = normalizar(" ".join(r[0] or "" for r in con.execute(
                 "SELECT texto FROM notificaciones WHERE caso = ?", (c["id"],))))
             # "Pichincha Bank Perú (no confirmado) (Banco Pichincha)": cada nombre por separado, sin la marca
             partes = re.split(r"[,()]", re.sub(r"\(no confirmad[oa]\)", ",", c["entidad"], flags=re.I))
+            titulares = {normalizar(x).strip() for x in partes}
             for r in con.execute("SELECT entidades, organizacion FROM alertas_ciber WHERE caso = ?", (c["id"],)):
                 partes += list(json.loads(r[0] or "[]")) + [r[1] or ""]
             del_caso = {n for n in (normalizar(x).strip() for x in partes) if len(n) >= 4 and n not in NO_IDENTIFICAN}
             if nuevos & del_caso or any(re.search(r"(?<![a-z0-9])" + re.escape(n) + r"(?![a-z0-9])", textos) for n in nuevos) or \
                     any(re.search(r"(?<![a-z0-9])" + re.escape(n) + r"(?![a-z0-9])", t_nueva) for n in del_caso):
-                return c["id"]
-    return None
+                puntos = 3 if nuevos & titulares else 2 if nuevos & del_caso else 1
+                mejor = max(mejor, (puntos, c["id"], c["id"]))
+    return mejor[2]
 
 
 def caso_unir(origen, destino, usuario):
@@ -5106,26 +5124,55 @@ def _bajo_minimo_comentarios(b):
     if not minimo:
         return False
     with _db_lock, db() as con:
-        filas = con.execute("SELECT bancos, meta FROM items WHERE oculto = 0 AND (sentimiento = 'negativo' OR es_queja = 1) "
+        filas = con.execute("SELECT bancos, meta, es_queja, texto, '' AS categorias FROM items WHERE oculto = 0 AND (sentimiento = 'negativo' OR es_queja = 1) "
                             "AND fecha >= ? AND fecha <= ?", (iso(ahora() - timedelta(minutes=30)), iso(ahora()))).fetchall()
     dueno = dueno_plin()
-    n = sum(1 for r in filas if _es_de_entidad(b, json.loads(r["bancos"] or "[]"), dueno)
+    n = sum(1 for r in filas if _es_de_entidad(b, _bancos_de(r), dueno)
             and _es_de_usuario(json.loads(r["meta"] or "{}")))
     return n < minimo
 
 
 def _reabre_caso(previo, t, cfg):
-    """Una falla que vuelve es el mismo caso: antes de 'reabrir_horas' (24 h) si se había cerrado por falta de quejas,
-    y antes de 'reabrir_tras_restablecimiento_horas' (6 h) si la entidad había comunicado el restablecimiento (una
-    recaída el mismo día no es un incidente nuevo)."""
+    """Una falla que vuelve pronto es el mismo caso: antes de 'reabrir_horas' (6 h) desde el cierre, o de
+    'reabrir_tras_restablecimiento_horas' (6 h) desde el restablecimiento comunicado, y siempre que el caso haya empezado
+    hace menos de 'reabrir_max_horas' (24 h). Lo demás es un caso nuevo que cita al anterior (_antecedente_caso): contando
+    solo desde el último cierre, un caso se encadenaba día tras día (Interbank, 20 al 25/12/2026)."""
     if not previo or not previo.get("caso"):
+        return False
+    with _db_lock, db() as con:
+        _tabla_casos(con)
+        r = con.execute("SELECT apertura FROM casos WHERE id = ?", (previo["caso"],)).fetchone()
+    apertura = datetime.fromisoformat(r[0]).timestamp() if r and r[0] else previo.get("inicio", 0)
+    if t - apertura >= cfg.get("reabrir_max_horas", 24) * 3600:
         return False
     if previo.get("restablecido"):
         return t - previo["restablecido"] < cfg.get("reabrir_tras_restablecimiento_horas", 6) * 3600
-    return t - previo.get("cerrado", 0) < cfg.get("reabrir_horas", 24) * 3600
+    return t - previo.get("cerrado", 0) < cfg.get("reabrir_horas", 6) * 3600
 
 
-def _evento_registrar(medida, k, nivel, usuarios, origen):
+def _antecedente_caso(clave, id_nuevo, dias=7):
+    """«Antecedente: CASO-… (del 20/12 13:05 al 24/12 03:49)» si la entidad tuvo otro caso cerrado hace poco, o ""."""
+    with _db_lock, db() as con:
+        _tabla_casos(con)
+        r = con.execute("SELECT id, apertura, cierre FROM casos WHERE clave = ? AND id != ? AND estado = 'cerrado' AND cierre >= ? "
+                        "AND COALESCE(gestion, '') != 'descartado' AND COALESCE(cierre_motivo, '') NOT LIKE 'Unido a%' "
+                        "ORDER BY cierre DESC LIMIT 1", (clave, id_nuevo, iso(ahora() - timedelta(days=dias)))).fetchone()
+        if not r:
+            return ""
+        i, f = (datetime.fromisoformat(x).astimezone(LIMA) for x in (r[1], r[2]))
+        texto = f"Caso nuevo. Antecedente: {r[0]} (del {i:%d/%m %H:%M} al {f:%d/%m %H:%M})."
+        con.execute("UPDATE casos SET notas = ? WHERE id = ? AND COALESCE(notas, '') = ''", (texto, id_nuevo))
+    return texto
+
+
+def _linea_antecedente(clave):
+    """Renglón para el primer aviso de un caso que tiene antecedente o que se reabrió."""
+    with _EVENTOS["lock"]:
+        txt = (_EVENTOS["abiertos"].get(clave) or {}).get("antecedente")
+    return "\n" + txt if txt else ""
+
+
+def _evento_registrar(medida, k, nivel, usuarios, origen, puede_reabrir=True):
     """Suma actividad al evento de la entidad y decide el aviso: 'apertura', 'sube' (de nivel), 'crece' (se duplican
     los usuarios) o None (sin novedad)."""
     cfg = CONFIG.get("notificaciones", {})
@@ -5139,13 +5186,15 @@ def _evento_registrar(medida, k, nivel, usuarios, origen):
             tema = TEMA_ORIGEN.get(origen, "Pico de quejas") if medida == "quejas" else "Pico de menciones críticas"
             if _sin_interrupcion(k):
                 tema = "Quejas y riesgo reputacional"
-            if _reabre_caso(previo, t, cfg):
-                caso = previo["caso"]  # vuelve antes de 24 h: el mismo caso (un problema de varios días), no uno nuevo
+            if puede_reabrir and _reabre_caso(previo, t, cfg):
+                caso = previo["caso"]  # recaída de hace unas horas: el mismo caso
+                antecedente = f"Se reabre: el caso se había cerrado a las {datetime.fromtimestamp(previo.get('cerrado', t), LIMA):%H:%M}."
                 with _db_lock, db() as con:
                     con.execute("UPDATE casos SET estado = 'abierto', cierre = NULL, cierre_motivo = NULL WHERE id = ?", (caso,))
                 _EVENTOS["cerrados"].pop(clave, None)
             else:
                 caso = caso_abrir("Todas" if k == "Total" else k, tema, clave, nivel)
+                antecedente = _antecedente_caso(clave, caso)
             # si la entidad tenía abierto un caso de menciones críticas, se une a este (un caso por entidad)
             critico_ev = _EVENTOS["abiertos"].pop(f"criticas|{k}", None) if medida == "quejas" else None
             if critico_ev and critico_ev.get("caso") and critico_ev["caso"] != caso:
@@ -5155,7 +5204,8 @@ def _evento_registrar(medida, k, nivel, usuarios, origen):
                     pass
             _EVENTOS["abiertos"][clave] = {"medida": medida, "entidad": k, "origen": origen, "inicio": t, "nivel": nivel,
                                            "nivel_max": nivel, "usuarios_aviso": usuarios, "max_usuarios": usuarios,
-                                           "ultimo_aviso": t, "ultima_actividad": t, "caso": caso}
+                                           "ultimo_aviso": t, "ultima_actividad": t, "caso": caso,
+                                           "antecedente": antecedente}
             _guardar_eventos()
             return "apertura"
         ev["ultima_actividad"] = t
@@ -5214,8 +5264,13 @@ def _texto_duracion(primera, ultima):
     return f"quejas entre las {p:%H:%M} y las {u:%H:%M} (~{_duracion((u - p).total_seconds())})"
 
 
+def _crecio(usuarios, antes):
+    """Crecimiento que amerita otro aviso: +50 % y al menos 10 usuarios más."""
+    return usuarios >= 1.5 * antes and usuarios - antes >= 10
+
+
 def _seguir_eventos(medida):
-    """Recordatorio de los eventos que siguen activos y cierre de los que ya no reciben quejas.
+    """Recordatorio de los eventos que siguen activos y crecen, y cierre de los que ya no reciben quejas.
     Un evento sigue activo mientras lleguen quejas de usuarios (no basta con que el conteo baje del umbral: una caída
     de horas tiene tramos con menos quejas); se cierra tras 'cierre_min' sin quejas nuevas o con el comunicado de
     restablecimiento de la entidad (_cerrar_por_restablecimiento)."""
@@ -5248,8 +5303,15 @@ def _seguir_eventos(medida):
                      f"{ev['max_usuarios']} usuarios en {cfg.get('pico_ventana_min', 30)} min. Nivel máximo: {ev['nivel_max']}.")
             _avisar_evento(titulo, texto, "Cierre de evento", "Informativo", prioridad="default",
                            etiquetas="white_check_mark", caso=ev.get("caso"), huella={"tipo": "cierre"})
+        elif ev.get("base_aviso") != ev["ultimo_aviso"]:  # primera revisión tras un aviso: acumulado contra el que se compara
+            with _EVENTOS["lock"]:
+                if clave in _EVENTOS["abiertos"]:
+                    _EVENTOS["abiertos"][clave].update(base_aviso=ev["ultimo_aviso"], usuarios_sigue=usuarios)
+                    _guardar_eventos()
         elif t - ev["ultimo_aviso"] >= recordar and t - actividad <= 15 * 60 and \
-                ev.get("recordatorios", 0) < cfg.get("recordatorios_max", 3):  # solo si siguen llegando quejas
+                ev.get("recordatorios", 0) < cfg.get("recordatorios_max", 3) and \
+                _crecio(usuarios, ev.get("usuarios_sigue") or 0):
+            # solo si siguen llegando quejas y crecieron de verdad (25/12/2026: 36 «Sigue» en 21 días casi sin novedad)
             with _EVENTOS["lock"]:
                 if clave in _EVENTOS["abiertos"]:
                     _EVENTOS["abiertos"][clave]["ultimo_aviso"] = t
@@ -5257,7 +5319,8 @@ def _seguir_eventos(medida):
                     _guardar_eventos()
             titulo = f"Sigue · {quien}: {nombre}"
             texto = (f"Evento abierto: {_texto_duracion(primera, ultima) or 'sin quejas de usuarios aún'}. Acumulado: "
-                     f"{n} {nombre} de {usuarios} usuarios distintos{' (' + ', '.join(fuentes) + ')' if fuentes else ''}."
+                     f"{n} {nombre} de {usuarios} usuarios distintos{' (' + ', '.join(fuentes) + ')' if fuentes else ''}; "
+                     f"en el aviso anterior eran {ev.get('usuarios_sigue') or 0}."
                      f"\nNivel: {ev['nivel']}; máximo {ev['max_usuarios']} usuarios en {cfg.get('pico_ventana_min', 30)} min.")
             _avisar_evento(titulo, texto, "Pico de quejas" if medida == "quejas" else "Pico de menciones críticas",
                            ev["nivel"], caso=ev.get("caso"), huella={"tipo": "recordatorio", "usuarios": usuarios, "fuentes": fuentes})
@@ -5523,9 +5586,23 @@ def _senales_caida(b, desde_cierre=None):
                     not any(int(a) < anio for a in re.findall(r"\b(20[12]\d)\b", r["texto"] or "")):
                 prensa.append(r)
         elif r["es_queja"] and "App / canales caídos" in (r["categorias"] or "") and r["fecha"] >= iso(t - timedelta(minutes=60)) \
-                and _es_de_usuario(meta):
+                and _es_de_usuario(meta) and not _solo_ataque(r["texto"]):
             quejas.append(r)
     return quejas, oficial, prensa
+
+
+# comentario o nota sobre un ciberataque que no dice que el servicio esté fallando ahora
+HABLA_ATAQUE = re.compile(r"\b(hacke\w*|jacke\w*|hacker\w*|ciber\s?ataque\w*|ataque\w* (informatic\w*|cibernetic\w*|digital\w*|con ia)|"
+                          r"ciberseguridad|ciberdelincuen\w*|ransomware|ciberincidente\w*)\b")
+FALLA_AHORA = re.compile(r"\b(no (me |nos |les? |se )?(puedo|podemos|puede[n]?|deja[n]?|funciona[n]?|abre[n]?|carga[n]?|entra[n]?|permite[n]?|"
+                         r"responde[n]?|reconoce|ingresa|sirve)|sigue[n]? (caid|sin|fallando|fuera)\w*|continua[n]? (caid|sin|suspendid)\w*|"
+                         r"esta[n]? (caid|fallando|fuera)\w*|se (cayo|cae|ha caido|volvio a caer)|otra vez (caid|se cayo)\w*|caid[oa]s? (otra vez|de nuevo)|"
+                         r"sin (sistema|servicio|acceso)|fuera de servicio|suspendid[oa]s?)\b")
+
+
+def _solo_ataque(texto):
+    t = normalizar(texto or "")
+    return bool(HABLA_ATAQUE.search(t)) and not FALLA_AHORA.search(t)
 
 
 _TEMPRANA = {}  # entidad → última señal temprana (time.time)
@@ -5554,6 +5631,13 @@ def _senal_temprana(b, quejas, umbral, cerrado, t):
                    "Señal temprana", "Medio", prioridad="high", etiquetas="eyes")
 
 
+def _hubo_caso(clave, dias=7):
+    with _db_lock, db() as con:
+        _tabla_casos(con)
+        return bool(con.execute("SELECT 1 FROM casos WHERE clave = ? AND estado = 'cerrado' AND cierre >= ? LIMIT 1",
+                                (clave, iso(ahora() - timedelta(days=dias)))).fetchone())
+
+
 def evaluar_caida_en_vivo(b):
     """Evalúa la interrupción de una entidad con la matriz y notifica cada cambio de estado del caso."""
     if _sin_interrupcion(b):
@@ -5568,6 +5652,11 @@ def evaluar_caida_en_vivo(b):
         cerrado = dict(_EVENTOS["cerrados"].get(clave) or {})
     desde_cierre = iso(datetime.fromtimestamp(cerrado["cerrado"], timezone.utc)) if not ev and cerrado.get("cerrado") else None
     quejas, oficial, prensa = _senales_caida(b, desde_cierre)
+    # tras una caída reciente, las notas que comentan el ciberataque no son otra caída; la primera noticia de un ataque
+    # que tumbó un servicio (sin caso previo) sí cuenta
+    if ev.get("tipo_ev") != "interrupcion" and any(_solo_ataque(r["texto"]) for r in prensa) and \
+            (cerrado.get("caso") or ev.get("antecedente") or _hubo_caso(clave)):
+        prensa = [r for r in prensa if not _solo_ataque(r["texto"])]
     q30 = [r for r in quejas if r["fecha"] >= iso(ahora() - timedelta(minutes=30))]
     usuarios30 = {(r["autor"] or "").lower() for r in q30}
     redes = {r["fuente"] for r in q30}
@@ -5579,7 +5668,7 @@ def evaluar_caida_en_vivo(b):
     if not ev and cerrado.get("restablecido") and t - cerrado["restablecido"] < cfg.get("pico_ventana_min", 30) * 60:
         return  # la entidad acaba de confirmar el restablecimiento: las quejas de antes no reabren
     # recién cerrado (24 h): la prensa que repite lo ya visto no lo reabre; sí quejas nuevas, la entidad, o una nota
-    # nueva que dice que la falla sigue (entonces el caso se reabre como «Sigue»)
+    # nueva que dice que la falla sigue (se avisa; el caso se reabre o se abre otro según _reabre_caso)
     sigue = [r for r in prensa if PRENSA_SIGUE.search(normalizar(r["texto"] or ""))
              and not AVISO_RESTABLECIDO.search(normalizar(r["texto"] or ""))] \
         if not ev and cerrado.get("caso") and cerrado.get("cerrado") and t - cerrado["cerrado"] < 24 * 3600 else []
@@ -5623,7 +5712,7 @@ def evaluar_caida_en_vivo(b):
     if not ev:
         if not nivel:
             return
-        reabre = _reabre_caso(cerrado, t, cfg) or bool(sigue)
+        reabre = _reabre_caso(cerrado, t, cfg)
         with _EVENTOS["lock"]:
             if reabre:
                 _EVENTOS["cerrados"].pop(clave, None)
@@ -5634,17 +5723,18 @@ def evaluar_caida_en_vivo(b):
             with _db_lock, db() as con:
                 con.execute("UPDATE casos SET estado = 'abierto', cierre = NULL, cierre_motivo = NULL WHERE id = ?", (cerrado["caso"],))
             estado, antes = ("Sigue", "Resuelto") if sigue and not (amplio or oficial) else ("Reaparece", "Resuelto")
-            if sigue and not (amplio or oficial):
-                tit = re.split(r"\.\s|\s[-–|]\s", sigue[-1]["texto"] or "", maxsplit=1)[0][:160]
-                detalle += (f"\nSe había dado por resuelto hace {_duracion(t - cerrado['cerrado'])} por falta de quejas, "
-                            f"pero la prensa informa que la falla continúa: «{tit}» ({sigue[-1]['autor'] or sigue[-1]['fuente']}).")
-            elif cerrado.get("restablecido"):
+            if cerrado.get("restablecido") and not (sigue and not (amplio or oficial)):
                 detalle += (f"\nVuelve {_duracion(t - cerrado['restablecido'])} después del restablecimiento comunicado "
                             f"({datetime.fromtimestamp(cerrado['restablecido'], LIMA):%H:%M}): mismo caso.")
         else:
             if not _evento_registrar("quejas", b, nivel, len(usuarios30), "caida"):
                 return  # la entidad acaba de confirmar el restablecimiento: no se reabre con las quejas de antes
             estado, antes = "Detectado", None
+            detalle += _linea_antecedente(clave)
+        if sigue and not (amplio or oficial):
+            tit = re.split(r"\.\s|\s[-–|]\s", sigue[-1]["texto"] or "", maxsplit=1)[0][:160]
+            detalle += (f"\nSe había dado por resuelto hace {_duracion(t - cerrado['cerrado'])} por falta de quejas, "
+                        f"pero la prensa informa que la falla continúa: «{tit}» ({sigue[-1]['autor'] or sigue[-1]['fuente']}).")
         with _EVENTOS["lock"]:
             e = _EVENTOS["abiertos"].get(clave, {})
             e.update(tipo_ev="interrupcion", estado=estado, certeza=certeza, impacto=impacto, nivel=nivel,
@@ -5658,8 +5748,10 @@ def evaluar_caida_en_vivo(b):
                           {"certeza": certeza, "fuentes": sorted(redes), "prensa": bool(prensa), "comunicado": bool(oficial),
                            "usuarios": len(usuarios30)})
         return
+    if ev.get("tipo_ev") != "interrupcion" and not (amplio or oficial or prensa):
+        return  # lo abrieron quejas de otro tipo: un par de quejas de caída sueltas no lo vuelven interrupción
     # caso abierto: ¿cambió el estado?
-    if amplio and ev.get("tipo_ev") != "interrupcion":
+    if ev.get("tipo_ev") != "interrupcion":
         ev["tipo_ev"] = "interrupcion"  # lo abrió un pico de quejas; desde aquí lo sigue la matriz (sin avisos del pico)
     cambios, estado = [], ev.get("estado") or "Detectado"
     if q30 or oficial:
@@ -5723,6 +5815,20 @@ def _notificar_estado(b, estado, antes, nivel, detalle, ejemplos, caso, huella=N
                    prioridad="urgent" if nivel == "Crítico" else "high", etiquetas="rotating_light" if nivel == "Crítico" else "warning")
 
 
+def _ataque_ya_avisado(b, dias=10):
+    """¿La entidad ya tiene un caso de ciberseguridad abierto, corroborado o confirmado, con alertas recientes?"""
+    with _db_lock, db() as con:
+        _tabla_casos(con)
+        _tabla_ciber(con)
+        for id_, entidad in con.execute("SELECT id, entidad FROM casos WHERE estado = 'abierto' AND clave LIKE 'ciber|%|Incidente' "
+                                        "AND estado_inc IN ('Corroborado', 'Confirmado')").fetchall():
+            if b in [x.strip() for x in re.split(r"[,()]", entidad or "")] and con.execute(
+                    f"SELECT 1 FROM alertas_ciber WHERE caso = ? AND fecha >= ? AND {VALIDA_SQL} LIMIT 1",
+                    (id_, iso(ahora() - timedelta(days=dias)))).fetchone():
+                return True
+    return False
+
+
 def avisar_graves(nuevos):
     """Aviso inmediato solo cuando el evento está valorado: varios usuarios distintos, varias fuentes, prensa
     o aviso oficial. Una queja directa, por grave que sea para quien la escribe, no es crítica por sí sola:
@@ -5739,6 +5845,8 @@ def avisar_graves(nuevos):
         if n.get("tipo") != "oficial" and n.get("es_queja") and "App / canales caídos" in (n.get("categorias") or []):
             n = {**n, "bancos": entidades_con_falla(n.get("texto"), n.get("bancos"))}  # solo la que falla
         n = {**n, "bancos": _entidades_item(n, dueno)}
+        if n.get("es_queja"):
+            n["bancos"] = _sin_regulador(n["bancos"])
         if n.get("fecha", "") < corte or n.get("tipo") in ("post_oficial", "alerta_ciber"):
             continue
         t_norm = normalizar(n.get("texto", ""))
@@ -5753,7 +5861,8 @@ def avisar_graves(nuevos):
             for b in n.get("bancos") or []:
                 _avisar_mantenimiento(b, n)
             continue
-        oficial = n.get("tipo") == "oficial" and AVISO_OFICIAL_CAIDA.search(t_norm)
+        # (un comunicado de la SBS sobre la falla de un banco no es una falla de la SBS)
+        oficial = n.get("tipo") == "oficial" and AVISO_OFICIAL_CAIDA.search(t_norm) and not _sin_interrupcion(n.get("cuenta"))
         # "@cliente Hola, lamentamos…" es la respuesta a una persona; sin @ al inicio es un comunicado general
         tipo_oficial = ("confirmacion" if _es_respuesta(n.get("texto")) else "comunicado") if oficial else ""
         cats_foco = set(n.get("categorias") or []) & set(FOCO)
@@ -5781,6 +5890,11 @@ def avisar_graves(nuevos):
                     "externo": bool(oficial and AVISO_EXTERNO.search(t_norm)),
                     "texto": re.sub(r"\s+", " ", n.get("texto", ""))[:200], "url": n.get("url", "")}
         for b in n.get("bancos") or []:
+            # comentarios o notas sobre un ciberataque: no reabren una caída, y si el ataque ya tiene su caso de
+            # ciberseguridad (corroborado o confirmado) no abren otro (25/12/2026)
+            solo_ataque = cats_foco == {"Ciberseguridad / hackeos"}
+            if solo_ataque and f"quejas|{b}" not in _EVENTOS["abiertos"] and _ataque_ya_avisado(b):
+                continue
             with _GRAVES["lock"]:
                 _GRAVES["vistos"].setdefault((clase, b), []).append(registro)
                 nivel, resumen, n_aut = _valorar_evento(b, clase, ventana)
@@ -5790,7 +5904,7 @@ def avisar_graves(nuevos):
                 sin_comentarios = any(v["oficial"] == "comunicado" or v["medio"] for v in _GRAVES["vistos"][(clase, b)])
                 if f"quejas|{b}" not in _EVENTOS["abiertos"] and not sin_comentarios and _bajo_minimo_comentarios(b):
                     continue
-                fase = _evento_registrar("quejas", b, nivel, n_aut, clase)
+                fase = _evento_registrar("quejas", b, nivel, n_aut, clase, puede_reabrir=not solo_ataque)
                 if not fase:
                     continue
                 ejemplos = [v for v in _GRAVES["vistos"][(clase, b)] if v["oficial"] or v["medio"]][-2:] or \
@@ -5801,7 +5915,8 @@ def avisar_graves(nuevos):
             titulo = {"sube": "Escala a ", "crece": "Crece · "}.get(fase, "") + f"{nivel.upper() if critico else nivel} · {b}: {cats}"
             antes = _EVENTOS["abiertos"].get(f"quejas|{b}", {}).get("usuarios_antes")
             cuerpo = f"{resumen[0].upper() + resumen[1:]}" + (f" (en el aviso anterior: {antes})" if fase == "crece" and antes else "") \
-                + ".\n" + "\n".join(f"· {v['fuente']} · {v['autor']}: {v['texto']}" for v in ejemplos)
+                + "." + (_linea_antecedente(f"quejas|{b}") if fase == "apertura" else "") \
+                + "\n" + "\n".join(f"· {v['fuente']} · {v['autor']}: {v['texto']}" for v in ejemplos)
             try:
                 vistos_b = _GRAVES["vistos"].get(("grave", b), [])
                 enviar_notificacion(titulo[:120], cuerpo, prioridad="urgent" if critico else "high", caso=_caso_de_evento(f"quejas|{b}"),
@@ -5920,6 +6035,8 @@ def _revisar_pico(cfg, medida):
         ev = _EVENTOS["abiertos"].get(f"{medida}|{k}", {})
         if fase == "crece":
             texto += f"\nEn el aviso anterior eran {ev.get('usuarios_antes')} usuarios."
+        elif fase == "apertura":
+            texto += _linea_antecedente(f"{medida}|{k}")
         # el nivel del aviso es el del evento (una caída ya valorada Grave no baja a Medio por venir del pico)
         nivel_ev = ev.get("nivel") if RANGO_NIVEL.get(ev.get("nivel"), 0) > RANGO_NIVEL.get(nivel_p, 0) else nivel_p
         _avisar_evento(titulo, texto, tipo, nivel_ev, caso=ev.get("caso"), huella={"tipo": "pico", "usuarios": n})
@@ -6234,8 +6351,18 @@ def _bancos_de(r):
     caída, solo las que fallan; en lo demás, todas las nombradas."""
     bancos = json.loads(r["bancos"] or "[]")
     if len(bancos) > 1 and r["es_queja"] and "App / canales caídos" in (r["categorias"] or ""):
-        return entidades_con_falla(r["texto"], bancos)
-    return bancos
+        bancos = entidades_con_falla(r["texto"], bancos)
+    # en una crítica que no es queja, la SBS cuenta si se habla de ella («¿dónde está la SBS?»), no si solo la etiquetan
+    return _sin_regulador(bancos) if r["es_queja"] or not HABLA_DE_SBS.search(r["texto"] or "") else bancos
+
+
+HABLA_DE_SBS = re.compile(r"(?<![@\w])sbs\b|superintendenc", re.I)
+
+
+def _sin_regulador(bancos):
+    """Una queja que nombra a un banco y etiqueta a la SBS es del banco, no de la SBS (25/12/2026: el caso «SBS: App /
+    canales caídos» del 20 al 23/12 eran clientes de Interbank que la etiquetaban). Si solo nombra a la SBS, es suya."""
+    return [b for b in bancos if not _sin_interrupcion(b)] or list(bancos)
 
 
 def evaluar_interrupcion(b, filas, hasta):
@@ -6709,6 +6836,13 @@ def _leer_hueco(clave):
     return datetime.fromisoformat(r[0]) if r and r[0] else None
 
 
+def _otra_x_caida(clave):
+    """¿X ya está avisada como caída por otra vía? Un mismo corte de X no genera un aviso por cada vía."""
+    with _db_lock, db() as con:
+        con.execute("CREATE TABLE IF NOT EXISTS marcas (clave TEXT PRIMARY KEY, valor TEXT)")
+        return bool(con.execute("SELECT 1 FROM marcas WHERE clave LIKE 'fuente_caida|X%' AND clave != ? LIMIT 1", (clave,)).fetchone())
+
+
 def _vigilar_rutas_principales():
     for fuente, minutos, que in RUTAS_PRINCIPALES_VIGILADAS:
         ultima, clave = _principal_ok(fuente), f"fuente_caida|{fuente} · rutas principales"
@@ -6717,22 +6851,22 @@ def _vigilar_rutas_principales():
         sin = ahora() - max(ultima or _ARRANQUE, _ARRANQUE)
         if sin > timedelta(minutes=minutos) and not caida:
             desde = f"desde las {ultima.astimezone(LIMA):%H:%M}" if ultima else "desde el arranque"
-            enviar_notificacion(f"Fuente caída · {fuente} (vía principal)",
-                                f"Las rutas principales de {fuente} no responden {desde} ({int(sin.total_seconds() // 60)} min).\n"
-                                f"Mientras tanto se pierden: {que}.\nSuele resolverse reiniciando RSSHub en el servidor.",
-                                url=f"{_url_panel()}#estado", tipo="Fuente caída", nivel="Grave", etiquetas="warning")
+            if not _otra_x_caida(clave):
+                enviar_notificacion(f"Fuente caída · {fuente} (vía principal)",
+                                    f"Las rutas principales de {fuente} no responden {desde} ({int(sin.total_seconds() // 60)} min).\n"
+                                    f"Mientras tanto se pierden: {que}.\nSuele resolverse reiniciando RSSHub en el servidor.",
+                                    url=f"{_url_panel()}#estado", tipo="Fuente caída", nivel="Grave", etiquetas="warning")
             _guardar_marca(clave, iso(ahora()))
             _guardar_marca(f"hueco|{clave}", iso(ultima or _ARRANQUE))
         elif caida and ultima and ultima > datetime.fromisoformat(caida[0]):
             hueco = _leer_hueco(f"hueco|{clave}") or datetime.fromisoformat(caida[0]) - timedelta(minutes=minutos)
-            enviar_notificacion(f"Fuente recuperada · {fuente} (vía principal)",
-                                f"Las rutas principales vuelven a responder (a las {ultima.astimezone(LIMA):%H:%M}).\n"
-                                f"Recuperando lo publicado desde las {hueco.astimezone(LIMA):%H:%M del %d/%m}; aviso al terminar.",
-                                url=f"{_url_panel()}#estado", tipo="Fuente caída", nivel="Informativo",
-                                prioridad="low", etiquetas="white_check_mark")
             with _db_lock, db() as con:
                 con.execute("DELETE FROM marcas WHERE clave IN (?, ?)", (clave, f"hueco|{clave}"))
-            programar_recuperacion(fuente, hueco, ahora(), "vía principal caída")
+            if not programar_recuperacion(fuente, hueco, ahora(), "vía principal caída"):
+                enviar_notificacion(f"Fuente recuperada · {fuente} (vía principal)",
+                                    f"Las rutas principales vuelven a responder (a las {ultima.astimezone(LIMA):%H:%M}).",
+                                    url=f"{_url_panel()}#estado", tipo="Fuente caída", nivel="Informativo",
+                                    prioridad="low", etiquetas="white_check_mark")
 
 
 def vigilar_fuentes():
@@ -6758,11 +6892,12 @@ def vigilar_fuentes():
         sin_datos = ahora() - max(ultima or _ARRANQUE, _ARRANQUE)
         if sin_datos > umbral and not caida:
             desde = f"desde las {ultima.astimezone(LIMA):%H:%M del %d/%m}" if ultima else "desde el arranque"
-            enviar_notificacion(f"Fuente caída · {nombre}",
-                                f"Sin datos nuevos {desde} ({int((ahora() - (ultima or _ARRANQUE)).total_seconds() // 3600)} h "
-                                f"{int((ahora() - (ultima or _ARRANQUE)).total_seconds() // 60 % 60)} min).\n"
-                                f"Mientras tanto no se ven: {que}.\nRevisa Estado de fuentes en el panel.",
-                                url=f"{_url_panel()}#estado", tipo="Fuente caída", nivel="Grave", etiquetas="warning")
+            if not (nombre.startswith("X") and _otra_x_caida(f"fuente_caida|{nombre}")):
+                enviar_notificacion(f"Fuente caída · {nombre}",
+                                    f"Sin datos nuevos {desde} ({int((ahora() - (ultima or _ARRANQUE)).total_seconds() // 3600)} h "
+                                    f"{int((ahora() - (ultima or _ARRANQUE)).total_seconds() // 60 % 60)} min).\n"
+                                    f"Mientras tanto no se ven: {que}.\nRevisa Estado de fuentes en el panel.",
+                                    url=f"{_url_panel()}#estado", tipo="Fuente caída", nivel="Grave", etiquetas="warning")
             _guardar_marca(f"fuente_caida|{nombre}", iso(ahora()))
             _guardar_marca(f"hueco|{nombre}", iso(ultima or _ARRANQUE))
         elif caida and ultima and ultima > datetime.fromisoformat(caida[0]) and not (
@@ -6770,16 +6905,13 @@ def vigilar_fuentes():
                 nombre.startswith("X") and not ((_principal_ok("X") or ultima - timedelta(days=3650)) > datetime.fromisoformat(caida[0]))):
             recup = "X" if nombre.startswith("X") else "Noticias" if nombre == "Noticias" else None
             hueco = _leer_hueco(f"hueco|{nombre}") or datetime.fromisoformat(caida[0]) - umbral
-            enviar_notificacion(f"Fuente recuperada · {nombre}",
-                                f"Vuelve a traer datos (último a las {ultima.astimezone(LIMA):%H:%M})." +
-                                (f"\nRecuperando lo publicado desde las {hueco.astimezone(LIMA):%H:%M del %d/%m}; aviso al terminar."
-                                 if recup else ""),
-                                url=f"{_url_panel()}#estado", tipo="Fuente caída", nivel="Informativo",
-                                prioridad="low", etiquetas="white_check_mark")
             with _db_lock, db() as con:
                 con.execute("DELETE FROM marcas WHERE clave IN (?, ?)", (f"fuente_caida|{nombre}", f"hueco|{nombre}"))
-            if recup:
-                programar_recuperacion(recup, hueco, ahora(), f"{nombre} caída")
+            if not (recup and programar_recuperacion(recup, hueco, ahora(), f"{nombre} caída")):
+                enviar_notificacion(f"Fuente recuperada · {nombre}",
+                                    f"Vuelve a traer datos (último a las {ultima.astimezone(LIMA):%H:%M}).",
+                                    url=f"{_url_panel()}#estado", tipo="Fuente caída", nivel="Informativo",
+                                    prioridad="low", etiquetas="white_check_mark")
 
 
 # ---- Recuperación automática tras caídas (20/12/2026, pedido del analista: «después de cada caída, debe correr un
@@ -6805,11 +6937,12 @@ def _recup_pendientes():
 
 
 def programar_recuperacion(fuente, desde, hasta=None, motivo="", demora=0):
-    """Anota el periodo perdido de una fuente ('X' o 'Noticias') y arranca la recuperación en segundo plano."""
+    """Anota el periodo perdido de una fuente ('X' o 'Noticias') y arranca la recuperación en segundo plano. Devuelve si
+    quedó programada: al terminar, _avisar_recuperacion envía el único aviso de que la fuente volvió."""
     hasta = hasta or ahora()
     desde = max(desde - timedelta(minutes=RECUP_MARGEN_MIN), hasta - timedelta(hours=RECUP_MAX_HORAS))
     if hasta - desde < timedelta(minutes=RECUP_MARGEN_MIN + 5):
-        return
+        return False
     with _RECUP_ESTADO_LOCK:
         pend = _recup_pendientes()
         if fuente in pend:  # se une con lo que ya estaba pendiente
@@ -6820,6 +6953,7 @@ def programar_recuperacion(fuente, desde, hasta=None, motivo="", demora=0):
     print(f"[{datetime.now():%H:%M:%S}] Recuperación programada · {fuente} {desde.astimezone(LIMA):%d/%m %H:%M} → "
           f"{hasta.astimezone(LIMA):%d/%m %H:%M} ({motivo})", flush=True)
     threading.Thread(target=_trabajador_recuperacion, args=(demora,), daemon=True).start()
+    return True
 
 
 _RECUP_ESTADO_LOCK = threading.Lock()
@@ -6959,8 +7093,13 @@ def _avisar_recuperacion(fuente, desde, hasta, motivo, t0, detalle):
         lineas.append(f"Alertas de ciberseguridad recuperadas: {detalle['alertas_ciber']} (avisadas por separado).")
     cuerpo = "\n".join(lineas)
     print(f"[{datetime.now():%H:%M:%S}] Recuperación {fuente}: " + " ".join(lineas), flush=True)
+    marca = f"recuperada_avisada|{fuente}"
+    antes = _leer_hueco(marca)
+    if not filas and not detalle.get("alertas_ciber") and antes and ahora() - antes < timedelta(hours=6):
+        return  # otra vía de la misma fuente que vuelve, sin nada recuperado: ya se avisó
     if _hay_canal_aviso():
-        enviar_notificacion(f"Recuperado · {fuente} ({periodo})", cuerpo, url=f"{_url_panel()}#estado",
+        _guardar_marca(marca, iso(ahora()))
+        enviar_notificacion(f"Fuente recuperada · {fuente} ({periodo})", cuerpo, url=f"{_url_panel()}#estado",
                             tipo="Fuente caída", nivel="Medio" if picos_b else "Informativo",
                             prioridad="default" if picos_b else "low", etiquetas="inbox_tray")
 
@@ -7557,10 +7696,10 @@ def _avisar_ciber(alertas, cfg):
             victima = f"{a['sector']} · {a['id']}"  # en «Seguros» y dos rumores distintos pasaron por «Corroborado»)
         tipo = re.search(r"\|\s*([^|]{3,40}?)\s*\|", a["texto"])
         resumen = re.sub(r"\s+", " ", a["texto"])[:300]
-        # mismo caso mientras siga abierto (sin plazo: un incidente puede durar meses; lo cierra el analista)
+        # mismo caso mientras siga abierto y sea el mismo incidente (_mismo_incidente); lo cierra el analista
         clase = a.get("sector") if a.get("sector") in ("Infostealers", "Dominio que imita") else "Incidente"
         clave_c = f"ciber|{victima}|{clase}"
-        caso = caso_abierto(clave_c) or caso_ciber_relacionado(a, clase) or caso_reabrir_inactivo(clave_c) or \
+        caso = caso_ciber_abierto(clave_c, a, clase) or caso_ciber_relacionado(a, clase) or \
             caso_abrir(quien, f"Ciberseguridad · {clase}", clave_c, _nivel_ciber(a))
         # el caso se evalúa con todas sus alertas; solo se notifica si avanza de estado o sube de nivel
         with _db_lock, db() as con:
@@ -11734,8 +11873,50 @@ def _frase_evento(e):
     return f"hay inundaciones en {donde}" if reciente else f"hubo inundaciones en {donde}"
 
 
+FEN_OTRO = re.compile(r"\b(otro|nuevo|segundo|tercer) (huaico|huayco|aluvion|alud|desborde|deslizamiento)|"
+                      r"\b(otra|nueva|segunda|tercera) (inundacion|avalancha|crecida)|vuelve[n]? a (inundar|desbordar|caer)|se desborda (otra vez|de nuevo)")
+
+
+def _fen_estado(es, previo=None):
+    """Lo ya avisado de una capital: peligros, nivel y lugares de INDECI (se suma a lo anterior si es el mismo evento)."""
+    p = previo or {}
+    return {"avisado": iso(ahora()), "visto": iso(ahora()),
+            "peligros": sorted(set(p.get("peligros", [])) | {e["peligro"] for e in es}),
+            "critico": bool(p.get("critico") or any(e["nivel"] == "Crítico" for e in es)),
+            "lugares": sorted(set(p.get("lugares", [])) | {f"{e['peligro']}|{h.get('lugar') or ''}" for e in es for h in e["indeci"]}),
+            "otros": sorted(set(p.get("otros", [])) | {h["texto"][:80] for e in es for h in e["noticias"]
+                                                         if FEN_OTRO.search(normalizar(h["texto"] or ""))})}
+
+
+def _fen_previo(prov, es):
+    """Lo último avisado de la capital si el evento sigue (visto hace menos de 48 h y avisado hace menos de 7 días), o {}."""
+    with _db_lock, db() as con:
+        con.execute("CREATE TABLE IF NOT EXISTS marcas (clave TEXT PRIMARY KEY, valor TEXT)")
+        m = {k: v for k, v in con.execute("SELECT clave, valor FROM marcas WHERE clave IN (?, ?)",
+                                          (f"fen_evento|{prov}", f"fen_capital|{prov}"))}
+    if f"fen_evento|{prov}" in m:
+        p = json.loads(m[f"fen_evento|{prov}"])
+        sigue = ahora() - datetime.fromisoformat(p["visto"]) < timedelta(hours=48) and \
+            ahora() - datetime.fromisoformat(p["avisado"]) < timedelta(days=7)
+        return p if sigue else {}
+    v = m.get(f"fen_capital|{prov}")  # avisado antes de este control: se toma lo de hoy como ya avisado
+    if v and ahora() - datetime.fromisoformat(v) < timedelta(hours=48):
+        return {**_fen_estado(es), "avisado": v}
+    return {}
+
+
+def _fen_es_nuevo(p, es):
+    """¿Hay algo que avisar? Un evento nuevo, otro peligro, sube a Crítico, INDECI reporta otro lugar o la prensa habla de
+    otro huaico o inundación. Las notas de seguimiento del mismo hecho no (Puno, 22 al 25/12/2026: el mismo huaico 4 días)."""
+    if not p:
+        return True
+    n = _fen_estado(es)
+    return bool(set(n["peligros"]) - set(p["peligros"]) or (n["critico"] and not p["critico"])
+                or set(n["lugares"]) - set(p["lugares"]) or set(n["otros"]) - set(p["otros"]))
+
+
 def avisar_eventos_capitales():
-    """Un aviso por capital de región cada 24 h con todos sus peligros (no uno por peligro ni por reporte)."""
+    """Un aviso por evento en cada capital de región, con todos sus peligros (no uno por peligro, por reporte ni por día)."""
     if not _hay_canal_aviso():
         return "sin canal de aviso"
     por_ciudad = {}
@@ -11744,10 +11925,9 @@ def avisar_eventos_capitales():
     enviados = 0
     for prov, es in sorted(por_ciudad.items(), key=lambda kv: all(e["nivel"] != "Crítico" for e in kv[1])):
         marca = f"fen_capital|{prov}"
-        with _db_lock, db() as con:
-            con.execute("CREATE TABLE IF NOT EXISTS marcas (clave TEXT PRIMARY KEY, valor TEXT)")
-            r = con.execute("SELECT valor FROM marcas WHERE clave = ?", (marca,)).fetchone()
-        if r and ahora() - datetime.fromisoformat(r[0]) < timedelta(hours=24):
+        previo = _fen_previo(prov, es)
+        if not _fen_es_nuevo(previo, es):
+            _guardar_marca(f"fen_evento|{prov}", json.dumps({**previo, "visto": iso(ahora())}))
             continue
         orden = {"Lluvia torrencial": 0, "Inundación": 1, "Huaico": 2}
         es = sorted(es, key=lambda e: orden.get(e["peligro"], 9))
@@ -11779,6 +11959,7 @@ def avisar_eventos_capitales():
             enviar_notificacion(f"FEN · {titulo}", "\n".join(lineas[:10]), url=f"{_url_panel()}#fen", tipo="FEN",
                                 nivel=nivel, etiquetas="cloud_with_rain")
             _guardar_marca(marca, iso(ahora()))
+            _guardar_marca(f"fen_evento|{prov}", json.dumps(_fen_estado(es, previo)))
             enviados += 1
         except Exception as ex:
             print(f"  aviso FEN capital: {ex}", flush=True)
@@ -15258,6 +15439,21 @@ def intel_resumen_texto(ref=None, con=None):
             return (RELEVANCIA.index(t["_rel"]["nivel"]), REG.get(t["region"], 3), not meta.get("sector_fin"), not h["kev"],
                     not h["inv"], -(t["puntaje"] or 0))
         elegidos.sort(key=lambda e: _clave(e[0]))
+        # las notas de un mismo hecho van en una sola línea: varias de la misma entidad peruana (24/12/2026: 4 de 6
+        # novedades eran del ciberataque a Interbank)
+        unicos, por_ent = [], {}
+        for t, cambio in elegidos:
+            ents = [] if t["vigilado"] or t["tipo"] == "vulnerabilidad" else \
+                [e for e in detectar_bancos(t["titulo_es"] or t["titulo"] or "", True) if normalizar(e) not in NO_IDENTIFICAN]
+            base = next((por_ent[e] for e in ents if e in por_ent), None)
+            if base is not None:
+                base.setdefault("_mas", []).append(t["titulo_es"] or t["titulo"])
+                repetidos.append((t, cambio))
+                continue
+            for e in ents:
+                por_ent[e] = t
+            unicos.append((t, cambio))
+        elegidos = unicos
         actuar, anticipar, nivel_max = [], [], "Leve"
         if kev_inv:  # una sola línea: «parchear ya» con producto y CVE
             nivel_max = "Grave"
@@ -15283,6 +15479,9 @@ def intel_resumen_texto(ref=None, con=None):
             cuerpo = frase + _intel_frase(t, con=c)
             linea = (f"{RELEVANCIA_EMOJI[rel['nivel']]} {titulo[:90]} — {frase}{rel['sencillo']}"
                      + (f" → {rel['que_hacer_sencillo']}" if rel["que_hacer_sencillo"] else ""))
+            mas = t.get("_mas") or []
+            if mas:
+                linea += " · Además: " + "; ".join(f"«{x[:80]}»" for x in mas[:3]) + (f" y {len(mas) - 3} más" if len(mas) > 3 else "")
             {"Actuar": actuar, "Preparar": anticipar}.get(rel["nivel"], vigilar).append(linea)
         if linea_kev:  # la línea KEV va después de lo crítico y antes de lo grave
             i = sum(1 for x in actuar if x.startswith(NIVEL_EMOJI["Crítico"]))
@@ -15321,7 +15520,10 @@ def _intel_registrar_aviso(con, temas, clase, ref):
     """Marca los temas como avisados (huella, ítems incluidos) y guarda qué temas llevaba el aviso, para propagar la valoración."""
     _tabla_intel_avisos(con)
     for t in temas:
-        h = {**_intel_huella(t), "avisado": iso(ref)}
+        h, previa = _intel_huella(t), json.loads(t["huella"] or "{}")
+        if previa.get("avisado"):  # se guarda lo más alto ya avisado: que un dato baje y vuelva no es una novedad
+            h = {k: (min if k == "nivel" else max)(v, previa.get(k, v)) for k, v in h.items()}
+        h["avisado"] = iso(ref)
         con.execute("UPDATE intel_temas SET huella = ? WHERE id = ?", (json.dumps(h), t["id"]))
         con.execute("UPDATE intel_items SET incluido_resumen = ? WHERE tema = ? AND (incluido_resumen IS NULL)", (f"{ref.astimezone(LIMA):%Y-%m-%d}", t["id"]))
     con.execute("INSERT INTO intel_avisos VALUES (?,?,?)", (iso(ahora()), clase, json.dumps([t["id"] for t in temas])))
