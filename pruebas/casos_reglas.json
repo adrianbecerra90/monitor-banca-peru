@@ -1,6 +1,11 @@
 {
  "_nota": "Casos reales que las reglas deben resolver siempre igual. Agrega aquí cada error que encuentres (texto y lo que debió salir) antes de corregir la regla; probar_reglas.py avisa si un cambio rompe alguno.",
  "entidades": [
+    {"texto": "Nova Scotia Health - DATA BREACH. 21.7 GB of data leaked: patient records, financial data, employee records, contracts", "espera": [], "origen": "BrainCipher, 22/12/2026: provincia de Canadá, no Scotiabank"},
+    {"texto": "Nova Scotia's government is investigating a possible cyberattack on Nova Scotia Health to determine the facts", "espera": [], "origen": "X, 17/12/2026"},
+    {"texto": "BBVA launches new products in Spain, these are the facts", "espera": []},
+    {"texto": "The Bank of Nova Scotia y su filial en Perú reportan un hackeo", "espera": ["Scotiabank Perú"]},
+    {"texto": "Mi Scotia no funciona y tengo mi CTS ahi", "espera": ["Scotiabank Perú"]},
   {
    "texto": "Hackearon la SBS?",
    "espera": [

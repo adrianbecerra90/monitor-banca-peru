@@ -585,14 +585,20 @@ for _b, _cfg in BANCOS.items():
     _bancos_re.append((_b, seguros, dudosos, propio))
 # el nombre de una entidad no prueba por sí mismo que se hable de Perú ("SBS" es también una TV coreana y una unidad
 # militar ucraniana): no cuenta como contexto peruano para su propio alias ambiguo
-_ctx_peru = [normalizar(c) for c in CONFIG.get("contexto_peru", []) if normalizar(c) != "sbs"]
+# Las siglas van como palabra entera y los términos cortos desde el inicio de la palabra: «cts» aparecía dentro de «contracts»
+# o «facts», «trea» en «treatment» y «plin» en «discipline», y un texto en inglés pasaba por peruano. «yapear» sigue contando
+_CTX_ENTERAS = {"cts", "afp", "trea", "tcea", "lima"}
+_ctx_peru = [re.compile(rf"(?<![a-z0-9]){re.escape(c)}s?(?![a-z0-9])" if c in _CTX_ENTERAS else
+                        rf"(?<![a-z0-9]){re.escape(c)}" if c.isalnum() and len(c) <= 5 and c != "peru" else re.escape(c))
+             for c in map(normalizar, CONFIG.get("contexto_peru", [])) if c != "sbs"]
 # Desde el inicio de la palabra: "paraguay" cubre "paraguaya", pero "ueno" ya no coincide con "bueno" ni "sueños"
 _ctx_excluir = [re.compile(("(?<![a-z0-9])" if c[:1].isalnum() else "") + re.escape(c))
                 for c in (normalizar(x) for x in CONFIG.get("contexto_excluir", [])) if c]
 
 
-# "Plin" que no es la billetera: el payaso Plin Plin y las onomatopeyas ("plin plin plon", "plin plan")
-HOMONIMOS = re.compile(r"\bplim+[\s-]*pli[mn]\w*|\bpayas\w*([\s-]+plin\w*)+|\bplin+[\s-]*pl[ioa]+n+\w*|\bplin+[\s-]+plin+\w*")
+# "Plin" que no es la billetera: el payaso Plin Plin y las onomatopeyas ("plin plin plon", "plin plan"). "Scotia" que no es
+# el banco: Nova Scotia, la provincia de Canadá (17/12/2026: un ataque a su servicio de salud abrió un caso de Scotiabank)
+HOMONIMOS = re.compile(r"(?<!bank of )\bnova[\s_-]*scotia\w*|\bplim+[\s-]*pli[mn]\w*|\bpayas\w*([\s-]+plin\w*)+|\bplin+[\s-]*pl[ioa]+n+\w*|\bplin+[\s-]+plin+\w*")
 
 
 # BCRP: solo el Banco Central de Reserva del Perú. En la crisis de Ueno Bank hay quien
@@ -623,7 +629,7 @@ def detectar_bancos(texto, es_peru=False):
     t = HOMONIMOS.sub(" ", normalizar(texto))
     # nombrar a Perú gana a la exclusión ("Pibank aterriza en Perú… operaba en España y Colombia")
     peru = bool(CONTEXTO_PE.search(t)) or \
-        ((es_peru or any(c in t for c in _ctx_peru)) and not any(c.search(t) for c in _ctx_excluir))
+        ((es_peru or any(c.search(t) for c in _ctx_peru)) and not any(c.search(t) for c in _ctx_excluir))
     excluido = any(c.search(t) for c in _ctx_excluir)
     out = []
     for b, seguros, dudosos, propio in _bancos_re:
