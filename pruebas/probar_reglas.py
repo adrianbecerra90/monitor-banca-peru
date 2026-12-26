@@ -141,6 +141,17 @@ for texto, fuente, espera in [
         ("después de su hackeo han hecho uso de mi cuenta de ahorros", "X", "queja"), ("se cayó interbank?", "X", "queja"),
         ("Hola Arturo, también hay problemas para entrar al aplicativo del BCP. Te informo que somos muchos afectados", "YouTube comentario", "queja")]:
     avisos.append(("naturaleza · " + texto, srv.naturaleza(texto, {"tipo": "comentario"} if "comentario" in fuente else {}, "alguien", fuente), espera))
+for args, espera in [((0, 0, "x", "{}", "a", "X"), ""), ((1, 0, "no funciona la app de Interbank", "{}", "a", "X"), "queja"),
+                     ((1, 0, "Interbank sufrió un ataque", '{"tipo": "noticia"}', "RPP", "Noticias"), "noticia"),
+                     ((1, 0, "Los influencers mientras hackeaban el banco", None, "a", "X"), "reaccion"),
+                     ((1, 1, "Los influencers mientras hackeaban el banco", None, "a", "X"), "queja"),  # lo corrigió el analista
+                     ((1, 1, "Interbank sufrió un ataque", '{"tipo": "noticia"}', "RPP", "Noticias"), "noticia")]:
+    avisos.append((f"marca de naturaleza · {args}", srv._naturaleza_marca(*args), espera))
+_c = srv.db()
+avisos.append(("función SQL naturaleza()", _c.execute(
+    "SELECT naturaleza(1, 0, 'Hoy 17 de diciembre sigue de baja el app', '{}', 'a', 'X')").fetchone()[0], "queja"))
+_c.close()
+avisos.append(("el reporte periódico traduce el nivel", srv.NIVEL_AVISO.get("Crítico"), "Crítico"))
 _fen = lambda txt, p="Huaico", lugar=None: [{"peligro": p, "nivel": "Grave", "noticias": [{"texto": txt}], "indeci": [{"lugar": lugar}] if lugar else []}]
 _ya = srv._fen_estado(_fen("Huaico en Puno deja desaparecidos"))
 avisos += [("FEN · seguimiento", srv._fen_es_nuevo(_ya, _fen("Rescatan cuerpos tras huaico en Puno")), False),

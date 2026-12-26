@@ -656,7 +656,18 @@ _subs_lock = threading.Lock()
 def db():
     con = sqlite3.connect(DB_PATH, check_same_thread=False, timeout=30)
     con.row_factory = sqlite3.Row
+    return _con_naturaleza(con)
+
+
+def _con_naturaleza(con):
+    """Agrega a la conexión la función SQL naturaleza(), para contar aparte quejas, noticias y reacciones."""
+    con.create_function("naturaleza", 6, lambda *a: _naturaleza_marca(*a), deterministic=True)
     return con
+
+
+# '' si la IA no la marcó como queja; si la marcó: 'queja', 'noticia' o 'reaccion'
+NAT_SQL = "naturaleza(es_queja, corregido, texto, meta, autor, fuente)"
+QUEJA_SQL = f"({NAT_SQL} = 'queja')"
 
 
 # Palabras muy frecuentes en español (incluye abreviaturas peruanas) para reconocer el idioma
@@ -954,7 +965,12 @@ def guardar(items, en_vivo=True):
     # Solo se empujan al panel las publicaciones recientes (no las de una carga histórica)
     if en_vivo and nuevos:
         corte = iso(ahora() - timedelta(hours=24))
-        _publicar([n for n in nuevos if n["fecha"] >= corte])
+        vivos = []
+        for n in nuevos:
+            if n["fecha"] >= corte:
+                nat = _naturaleza_marca(n["es_queja"], 0, n["texto"], json.dumps({"tipo": n["tipo"]}), n["autor"], n["fuente"])
+                vivos.append({**n, "naturaleza": nat, "es_queja": int(nat == "queja")})  # copia: los avisos usan la original
+        _publicar(vivos)
     return len(nuevos)
 
 
@@ -4660,7 +4676,7 @@ def _umbrales_por_tramo(clave_fn, dias=7, medida="quejas", minutos=30):
     fin = _tramo(ahora(), minutos)
     ini = fin - timedelta(days=dias)
     with _db_lock, db() as con:
-        filas = con.execute(f"SELECT id, fuente, bancos, autor, fecha, texto, es_queja, categorias, sentimiento, meta FROM items WHERE oculto = 0 AND {MEDIDAS_PICO[medida]} "
+        filas = con.execute(f"SELECT id, fuente, bancos, autor, fecha, texto, es_queja, categorias, sentimiento, meta, corregido FROM items WHERE oculto = 0 AND {MEDIDAS_PICO[medida]} "
                             "AND fecha >= ? AND fecha < ? AND meta NOT LIKE '%\"tipo\": \"post_oficial\"%'", (iso(ini), iso(fin))).fetchall()
     cuentas = {}
     for r in filas:
@@ -5240,7 +5256,7 @@ def _acumulado_evento(ev, desde=None):
     desde = desde or datetime.fromtimestamp(ev["inicio"], LIMA) - timedelta(minutes=ventana)
     disp = fuentes_disponibles()
     with _db_lock, db() as con:
-        filas = con.execute(f"SELECT id, fuente, bancos, autor, fecha, meta, texto, es_queja, categorias, sentimiento FROM items WHERE oculto = 0 AND "
+        filas = con.execute(f"SELECT id, fuente, bancos, autor, fecha, meta, texto, es_queja, categorias, sentimiento, corregido FROM items WHERE oculto = 0 AND "
                             f"{MEDIDAS_PICO[ev['medida']]} AND fecha >= ? AND fecha <= ?", (iso(desde), iso(ahora()))).fetchall()
     n, autores, fuentes, fechas = 0, set(), set(), []
     dueno = dueno_plin()
@@ -5624,13 +5640,13 @@ VIVENCIA = re.compile(
     r"\b(no (me|nos) (deja|llega|carga|abre|funciona|permite|atiende|responde|devuelve|reconoce|aparece|entra|sale|dan|solucion)\w*|"
     r"no (puedo|podemos|logro|consigo|he podido|pude) (?!creer|imagin|entender|dejar de)\w+|no se puede (pagar|yapear|transferir|entrar|ingresar|usar|retirar|abrir|hacer|plinear)|"
     r"me (cobr|descont|debit|bloque|sac|rob|quit|vaci|estaf|rechaz|sale error|bota|cargaron|hicieron un cargo)\w*|"
-    r"(mi|mis) (plata|dinero|cuenta|cuentas|tarjeta|tarjetas|app|aplicativo|sueldo|saldo|ahorros|pago|pagos|transferencia|yape|plin|clave|token|chanchito|deposito|interbank|bcp|bbva|prestamo|credito|cts|reclamo)|"
+    r"(mi|mis) (trabajo|plata|dinero|cuenta|cuentas|tarjeta|tarjetas|app|aplicativo|sueldo|saldo|ahorros|pago|pagos|transferencia|yape|plin|clave|token|chanchito|deposito|interbank|bcp|bbva|prestamo|credito|cts|reclamo)|"
     r"(quiero|necesito|estoy (tratando|intentando)|intento|trato de) (retirar|pagar|entrar|ingresar|transferir|sacar|usar|yapear|abrir|hacer)\w*|"
     r"devuelvan(me|nos)|arreglen|solucionen|(llevo|llevamos) (mas de )?\w+ (hora|dia|semana|minuto)s?|sigo (sin|esperando)|seguimos sin|sin poder \w+|"
     r"como (hago|hacemos|puedo) para|(me|nos) (malogra|arruina|jod|fregar|friega|tiene[n]? (sin|imposib)|deja(ron|n)? (sin|en|colgad))\w*|imposibilitad\w*|estoy sin|(hoy|ayer|ahora) sin (gasolina|desayuno|almuerzo|plata|efectivo)|hace \w+ (horas|dias) (que )?(no|espero|estoy))\b")
 FALLA_VIVA = re.compile(  # el servicio falla ahora
     r"\b(otra vez (caid|se cayo|no|sin|interbank|yape|bcp|bbva|plin)\w*|de nuevo (se cayo|caid|no)\w*|(se cayo|caid[oa]|fallando|falla|no funciona|no carga|no abre) (de nuevo|otra vez|hoy|ahora)|"
-    r"(ahora|hoy|sigue|siguen|continua|continuan|todavia|aun) (no (funciona|carga|abre|deja|hay|se puede)\w*|sin (sistema|servicio|funcionar|linea|poder)|caid\w*|fallando|con (fallas|problemas))|"
+    r"(ahora|hoy|sigue|siguen|continua|continuan|todavia|aun) (de baja|no (funciona|carga|abre|deja|hay|se puede)\w*|sin (sistema|servicio|funcionar|linea|poder)|caid\w*|fallando|con (fallas|problemas))|"
     r"no (funciona|carga|abre|responde|sirve|entra|esta funcionando|estan funcionando)n?|sin que funcione|(el )?problema persiste|esta[n]? (caid|fallando|malograd|lent|colgad)\w*|"
     r"hay problemas (para|con)|a alguien (mas )?(no )?le|soy (el|la) unic[oa])\b")
 FALLA_DICHA = re.compile(r"\b(se (cayo|cae|colgo|ha caido|volvio a caer)|sin (sistema|servicio)|fuera de servicio|que (pasa|paso) con (la app|el app|yape|plin|interbank|el bcp|bcp|bbva))\b")
@@ -5668,12 +5684,23 @@ def _naturaleza_texto(texto, comentario, fuente):
     return "queja"
 
 
+def _naturaleza_marca(es_queja, corregido, texto, meta, autor, fuente):
+    """Naturaleza de una fila marcada como queja ('' si no lo está). Lo que el analista corrigió a queja se respeta, salvo
+    que sea una nota de prensa."""
+    if not es_queja:
+        return ""
+    meta = json.loads(meta or "{}")
+    if corregido and fuente != "Noticias" and meta.get("tipo") not in ("noticia", "alerta_ciber"):
+        return "queja"
+    return naturaleza(texto, meta, autor, fuente)
+
+
 def _cuenta_medida(r, medida):
     """¿La fila cuenta para la medida? Quejas: solo la que reporta un problema. Críticas: lo negativo que no es queja, y
     las reacciones a noticias que la IA marcó como queja. Las noticias no cuentan en ninguna: van como prensa."""
     if not r["es_queja"]:
         return medida == "criticas" and r["sentimiento"] == "negativo"
-    n = naturaleza(r["texto"], json.loads(r["meta"] or "{}"), r["autor"], r["fuente"])
+    n = _naturaleza_marca(1, r["corregido"], r["texto"], r["meta"], r["autor"], r["fuente"])
     return n == "queja" if medida == "quejas" else n == "reaccion" and r["sentimiento"] == "negativo"
 
 
@@ -6046,7 +6073,7 @@ def _revisar_pico(cfg, medida):
     disp = fuentes_disponibles()
     desde_v = iso(ahora() - timedelta(minutes=minutos))
     with _db_lock, db() as con:
-        recientes = con.execute("SELECT id, fuente, bancos, autor, sentimiento, es_queja, categorias, texto, meta FROM items "
+        recientes = con.execute("SELECT id, fuente, bancos, autor, sentimiento, es_queja, categorias, texto, meta, corregido FROM items "
                                 "WHERE oculto = 0 AND fecha >= ? AND fecha <= ? "
                                 "AND meta NOT LIKE '%\"tipo\": \"post_oficial\"%'", (desde_v, iso(ahora()))).fetchall()
     usuarios_k, contexto = {}, {}
@@ -6222,7 +6249,7 @@ def _filas_reporte(desde, hasta, banco=None, por="capturado"):
     campo = "capturado" if por == "capturado" else "fecha"
     with _db_lock, db() as con:
         filas = [dict(r) for r in con.execute(
-            f"SELECT id, bancos, sentimiento, es_queja, categorias, autor, fuente, texto, meta, fecha, url FROM items "
+            f"SELECT id, bancos, sentimiento, {QUEJA_SQL} AS es_queja, {NAT_SQL} AS nat, categorias, autor, fuente, texto, meta, fecha, url FROM items "
             f"WHERE oculto = 0 AND {campo} >= ? AND {campo} < ? AND fecha >= ? "
             f"AND meta NOT LIKE '%\"tipo\": \"post_oficial\"%'",
             (iso(desde), iso(hasta), iso(desde - timedelta(minutes=CONFIG.get("notificaciones", {}).get("reporte_tolerancia_min", 60)))))]
@@ -6474,7 +6501,7 @@ def evaluar_interrupcion(b, filas, hasta):
                 comunicado = comunicado or r
         elif tipo != "oficial" and "App / canales caídos" in r["_cats"] and b not in entidades_con_falla(r["texto"], r["_bancos"]):
             continue  # la nombra como comparación o alternativa: la falla es de otra entidad
-        elif "App / canales caídos" in r["_cats"] and (tipo == "noticia" or (r["es_queja"] and _es_medio(r["_autor"]))):
+        elif "App / canales caídos" in r["_cats"] and (tipo == "noticia" or ((r.get("nat") or r["es_queja"]) and _es_medio(r["_autor"]))):
             prensa.add(normalizar(r["texto"] or "")[:60])  # la misma nota en varios medios cuenta una vez
         elif r["es_queja"] and _es_de_usuario(r["_meta"]) and "App / canales caídos" in r["_cats"]:
             f = datetime.fromisoformat(r["fecha"])
@@ -7148,7 +7175,7 @@ def _avisar_recuperacion(fuente, desde, hasta, motivo, t0, detalle):
                                 tipo="Fuente caída", nivel="Medio", prioridad="default", etiquetas="warning")
         return
     with _db_lock, db() as con:
-        filas = con.execute("SELECT bancos, autor, fecha, es_queja FROM items WHERE fuente = ? AND capturado >= ? "
+        filas = con.execute(f"SELECT bancos, autor, fecha, {QUEJA_SQL} AS es_queja FROM items WHERE fuente = ? AND capturado >= ? "
                             "AND fecha >= ? AND fecha <= ? AND oculto = 0", (fuente, iso(t0), iso(desde), iso(hasta))).fetchall()
     quejas, ventanas_q = {}, {}
     for r in filas:
@@ -8865,7 +8892,7 @@ def revisar_alerta_x():
     ventana = cfg.get("ventana_minutos", 30)
     desde_v, desde_b = ahora() - timedelta(minutes=ventana), ahora() - timedelta(hours=48)
     with _db_lock, db() as con:
-        filas = con.execute("SELECT bancos, fecha, autor FROM items WHERE fuente = 'X' AND es_queja = 1 AND oculto = 0 "
+        filas = con.execute(f"SELECT bancos, fecha, autor FROM items WHERE fuente = 'X' AND es_queja = 1 AND {QUEJA_SQL} AND oculto = 0 "
                             "AND fecha >= ? AND meta NOT LIKE '%\"tipo\": \"oficial\"%'", (iso(desde_b),)).fetchall()
     ahora_n, base_n, autores = {}, {}, {}
     for r in filas:
@@ -10072,7 +10099,8 @@ def listar_archivo():
             continue
         c = sqlite3.connect(ruta)
         try:
-            n, quejas = c.execute("SELECT COUNT(*), SUM(es_queja) FROM items WHERE oculto = 0").fetchone()
+            marca = QUEJA_SQL if "corregido" in {x[1] for x in c.execute("PRAGMA table_info(items)")} else QUEJA_SQL.replace("corregido", "0")
+            n, quejas = _con_naturaleza(c).execute(f"SELECT COUNT(*), SUM({marca}) FROM items WHERE oculto = 0").fetchone()
         finally:
             c.close()
         out.append({"mes": mes, "menciones": n or 0, "quejas": quejas or 0, "kb": round(os.path.getsize(ruta) / 1024),
@@ -10108,7 +10136,7 @@ def quitar_restaurados(mes=None):
 
 
 COLUMNAS_EXPORT = ["fecha_utc", "fuente", "tipo", "entidades", "cuenta_oficial", "autor", "sentimiento", "es_queja",
-                   "severidad", "categorias", "texto", "url"]
+                   "naturaleza", "severidad", "categorias", "texto", "url"]
 
 
 def _celda_csv(v):
@@ -10118,9 +10146,10 @@ def _celda_csv(v):
 
 def _fila_export(r):
     meta = json.loads(r["meta"] or "{}")
+    nat = _naturaleza_marca(r["es_queja"], "corregido" in r.keys() and r["corregido"], r["texto"], r["meta"], r["autor"], r["fuente"])
     return {"fecha_utc": r["fecha"], "fuente": r["fuente"], "tipo": meta.get("tipo") or "publicacion",
             "entidades": ", ".join(json.loads(r["bancos"] or "[]")), "cuenta_oficial": meta.get("cuenta", ""),
-            "autor": r["autor"], "sentimiento": r["sentimiento"], "es_queja": "sí" if r["es_queja"] else "no",
+            "autor": r["autor"], "sentimiento": r["sentimiento"], "es_queja": "sí" if nat == "queja" else "no", "naturaleza": nat,
             "severidad": r["severidad"], "categorias": ", ".join(json.loads(r["categorias"] or "[]")),
             "texto": r["texto"], "url": r["url"]}
 
@@ -10190,7 +10219,7 @@ def exportar_rango(desde, hasta, banco, solo_quejas, formato):
     with _db_lock, db() as con:  # periodo en análisis (lo restaurado ya salió del archivo)
         for r in con.execute("SELECT * FROM items" + filtro + " AND COALESCE(restaurado, 0) = 0", args):
             filas[r["id"]] = _fila_export(r)
-    datos = sorted(filas.values(), key=lambda f: f["fecha_utc"])
+    datos = sorted((f for f in filas.values() if not solo_quejas or f["es_queja"] == "sí"), key=lambda f: f["fecha_utc"])
     if formato == "json":
         return json.dumps(datos, ensure_ascii=False, indent=1), "application/json; charset=utf-8", "json", len(datos)
     buf = io.StringIO()
@@ -10852,7 +10881,7 @@ def fen_zona(ubigeo):
 
 
 # ---------------- FEN · F3: predicción oficial (avisos y peligro de huaicos de SENAMHI) y caudales de ríos (GloFAS) ---
-NIVEL_AVISO = {"Nivel 1": 1, "Nivel 2": 2, "Nivel 3": 3, "Nivel 4": 4}
+NIVEL_SENAMHI = {"Nivel 1": 1, "Nivel 2": 2, "Nivel 3": 3, "Nivel 4": 4}
 COLOR_AVISO = {2: "Amarillo", 3: "Naranja", 4: "Rojo"}
 NIVEL_HUAICO = {"MODERADO": 2, "ALTO": 3, "MUY ALTO": 4}
 TXT_HUAICO = {2: "Moderado", 3: "Alto", 4: "Muy alto"}
@@ -11026,8 +11055,8 @@ def fen_avisos():
                 continue
             if not feats:
                 continue
-            provs = _por_provincia(_niveles_por_distrito(feats, lambda p: NIVEL_AVISO.get(p.get("nivel"), 0)
-                                                         if NIVEL_AVISO.get(p.get("nivel"), 0) >= 2 else 0))
+            provs = _por_provincia(_niveles_por_distrito(feats, lambda p: NIVEL_SENAMHI.get(p.get("nivel"), 0)
+                                                         if NIVEL_SENAMHI.get(p.get("nivel"), 0) >= 2 else 0))
             ini = min(p["properties"].get("fech_ini") or "" for p in feats) or inicio
             fn = max(p["properties"].get("fech_fin") or "" for p in feats) or fin
             color = max((v[0] for v in provs.values()), default=0)
@@ -11529,7 +11558,7 @@ def quejas_por_zona(horas=72):
     """Quejas bancarias recientes que nombran un lugar del Perú: {provincia: {entidad: n}}."""
     desde = iso(ahora() - timedelta(hours=horas))
     with _db_lock, db() as con:
-        filas = con.execute("SELECT texto, bancos FROM items WHERE fecha >= ? AND oculto = 0 AND es_queja = 1",
+        filas = con.execute(f"SELECT texto, bancos FROM items WHERE fecha >= ? AND oculto = 0 AND es_queja = 1 AND {QUEJA_SQL}",
                             (desde,)).fetchall()
     out = {}
     for texto, bancos in filas:
@@ -12272,7 +12301,7 @@ def _filtrar(qs, ignorar=()):
     desde, hasta = _rango(qs)
     sql, args = " WHERE oculto = 0 AND fecha >= ? AND fecha <= ?", [desde, hasta]
     if g("solo_quejas") == "1" and "solo_quejas" not in ignorar:
-        sql += " AND es_queja = 1"
+        sql += f" AND es_queja = 1 AND {QUEJA_SQL}"
     for campo, col in (("fuente", "fuente"), ("sentimiento", "sentimiento")):
         if g(campo) and campo not in ignorar:
             vals = g(campo).split(",")
@@ -12310,6 +12339,8 @@ def consultar(qs):
     with _db_lock, db() as con:
         rows = [dict(r) for r in con.execute(sql, args)]
     for r in rows:
+        r["naturaleza"] = _naturaleza_marca(r["es_queja"], r["corregido"], r["texto"], r["meta"], r["autor"], r["fuente"])
+        r["es_queja"] = int(r["naturaleza"] == "queja")
         r["bancos"] = json.loads(r["bancos"])
         r["categorias"] = json.loads(r["categorias"])
         meta = json.loads(r.pop("meta") or "{}")
@@ -12455,7 +12486,7 @@ def chat_monitor(pregunta, usuario, filtros=None, historial=None):
     claves = [w for w in re.findall(r"[a-zñ0-9]{4,}", q) if w not in PALABRAS_VACIAS and w not in alias and w not in
               {"pasa", "pasando", "esta", "estan", "sucede", "sucediendo", "ocurre", "ahora", "quien", "quienes", "cuales",
                "cual", "como", "donde", "cuando", "dime", "resumen", "resume", "hubo", "tiene", "tienen", "monitor"}]
-    sql = "SELECT id, fuente, bancos, autor, texto, url, fecha, sentimiento, es_queja, categorias FROM items " \
+    sql = f"SELECT id, fuente, bancos, autor, texto, url, fecha, sentimiento, {QUEJA_SQL} AS es_queja, {NAT_SQL} AS nat, categorias FROM items " \
           "WHERE oculto = 0 AND fecha >= ? AND meta NOT LIKE '%\"tipo\": \"post_oficial\"%'"
     args = [desde]
     if entidades:
@@ -12492,7 +12523,7 @@ def chat_monitor(pregunta, usuario, filtros=None, historial=None):
         n = len(fuentes) + 1
         f = datetime.fromisoformat(r["fecha"]).astimezone(LIMA).strftime("%d/%m %H:%M")
         bloques.append(f"[{n}] {f} · {r['fuente']} · {', '.join(json.loads(r['bancos'] or '[]'))} · {r['sentimiento']}"
-                       f"{' · queja' if r['es_queja'] else ''} · {', '.join(json.loads(r['categorias'] or '[]'))}: "
+                       f"{TXT_NAT[r['nat']]} · {', '.join(json.loads(r['categorias'] or '[]'))}: "
                        f"{re.sub(chr(10), ' ', (r['texto'] or ''))[:300]}")
         fuentes.append({"n": n, "url": r["url"], "fuente": r["fuente"], "fecha": r["fecha"], "autor": r["autor"],
                         "texto": (r["texto"] or "")[:200], "entidades": json.loads(r["bancos"] or "[]")})
@@ -12564,12 +12595,15 @@ TEMAS_EVIDENCIA = [("Reportes de indisponibilidad", "App / canales caídos"), ("
 MIN_QUEJAS_TEMA = 3
 
 
+TXT_NAT = {"": "", "queja": " · queja", "noticia": " · noticia", "reaccion": " · reacción a una noticia"}
+
+
 def _resumen_directo(qs):
     """Resumen de TODAS las publicaciones del periodo cuando son muy pocas para una nube de palabras."""
     sql, args = _filtrar(qs)
     sql += """ AND meta NOT LIKE '%"tipo": "post_oficial"%'"""
     with _db_lock, db() as con:
-        filas = [dict(r) for r in con.execute(f"SELECT fuente, bancos, autor, texto, fecha, sentimiento, es_queja, categorias "
+        filas = [dict(r) for r in con.execute(f"SELECT fuente, bancos, autor, texto, fecha, sentimiento, {QUEJA_SQL} AS es_queja, {NAT_SQL} AS nat, categorias "
                                                f"FROM items{sql} ORDER BY fecha DESC LIMIT 60", args)]
     if not filas:
         return {"frase": "", "fuente": "", "motivo": "No hay publicaciones en este periodo con estos filtros."}
@@ -12580,7 +12614,7 @@ def _resumen_directo(qs):
         return previo[1]
     lineas = "\n".join(f"- {datetime.fromisoformat(r['fecha']).astimezone(LIMA).strftime('%H:%M')} · {r['fuente']} · "
                        f"{', '.join(json.loads(r['bancos'] or '[]'))} · {r['sentimiento']}"
-                       f"{' · queja: ' + ', '.join(json.loads(r['categorias'] or '[]')) if r['es_queja'] else ''}: "
+                       f"{TXT_NAT[r['nat']]}{': ' + ', '.join(json.loads(r['categorias'] or '[]')) if r['nat'] else ''}: "
                        f"{re.sub(r'\s+', ' ', r['texto'] or '')[:280]}" for r in filas)
     prompt = (f"Eres analista de reputación y riesgo del sistema financiero peruano. Estas son TODAS las publicaciones "
               f"capturadas en el periodo ({len(filas)}):\n{lineas}\n\n"
@@ -12635,7 +12669,7 @@ def sintesis_nube(qs):
     # entidades más afectadas con los mismos filtros: menciones negativas y quejas por entidad
     sql, args = _filtrar(qs)
     with _db_lock, db() as con:
-        filas = con.execute(f"SELECT bancos, sentimiento, es_queja, categorias, texto FROM items{sql}", args).fetchall()
+        filas = con.execute(f"SELECT bancos, sentimiento, {QUEJA_SQL} AS es_queja, categorias, texto FROM items{sql}", args).fetchall()
     afect, cat_neg, n_neg, prod, perfil = {}, {}, 0, {}, {}
     for r in filas:
         if r["sentimiento"] == "negativo" or r["es_queja"]:
@@ -12887,11 +12921,13 @@ def _estadisticas(qs):
     sql, args = _filtrar(qs, ignorar=("banco", "sentimiento", "solo_quejas", "categoria"))
     with _db_lock, db() as con:
         rows = [dict(r) for r in con.execute(
-            f"SELECT id, bancos, fuente, categorias, es_queja, severidad, fecha, sentimiento FROM items{sql}", args)]
+            f"SELECT id, bancos, fuente, categorias, {NAT_SQL} AS nat, severidad, fecha, sentimiento FROM items{sql}", args)]
         # para picos: quejas de los últimos 30 min vs. 48 h previas, siempre sobre datos recientes
         recientes = [dict(r) for r in con.execute(
-            "SELECT id, fuente, bancos, fecha FROM items WHERE oculto = 0 AND es_queja = 1 AND fecha >= ?",
+            f"SELECT id, fuente, bancos, fecha FROM items WHERE oculto = 0 AND es_queja = 1 AND fecha >= ? AND {QUEJA_SQL}",
             (iso(ahora() - timedelta(hours=48, minutes=30)),))]
+    for r in rows:
+        r["es_queja"] = int(r["nat"] == "queja")
     disp = fuentes_disponibles()
     fuera = sorted({_origen(r["id"], r["fuente"]) for r in rows} - disp)
     sel_bancos = [b for b in qs.get("banco", [""])[0].split(",") if b]
@@ -12912,7 +12948,7 @@ def _estadisticas(qs):
     orden = list(GRANOS)
     while span / GRANOS[gran] > 2500 and gran != "semana":  # evita gráficos ilegibles
         gran = orden[orden.index(gran) + 1]
-    tot = {"total": 0, "quejas": 0, "graves": 0, "positivo": 0, "neutro": 0, "negativo": 0}
+    tot = {"total": 0, "quejas": 0, "noticias": 0, "reacciones": 0, "graves": 0, "positivo": 0, "neutro": 0, "negativo": 0}
     for r, fdt in zip(rows, fechas):
         bancos = json.loads(r["bancos"])
         s = r["sentimiento"] or "neutro"
@@ -12920,7 +12956,7 @@ def _estadisticas(qs):
             d = por_banco.setdefault(b, vacio())
             d["menciones"] += 1
             d["quejas"] += r["es_queja"]
-            d["graves"] += r["severidad"] >= 3
+            d["graves"] += r["es_queja"] and r["severidad"] >= 3
             d[s] += 1
         if sel_bancos and not set(bancos) & set(sel_bancos):
             continue
@@ -12945,6 +12981,8 @@ def _estadisticas(qs):
             local = fdt.astimezone(LIMA)
             calor[local.weekday()][local.hour] += 1
         por_fuente[r["fuente"]] = por_fuente.get(r["fuente"], 0) + 1
+        tot["noticias"] += r["nat"] == "noticia"
+        tot["reacciones"] += r["nat"] == "reaccion"
         if r["es_queja"]:
             tot["quejas"] += 1
             tot["graves"] += r["severidad"] >= 3
@@ -13533,10 +13571,10 @@ class Handler(BaseHTTPRequestHandler):
             buf = io.StringIO()
             w = csv.writer(buf)
             w.writerow(["fecha_utc", "fuente", "tipo", "entidades", "cuenta_oficial", "autor", "sentimiento",
-                        "es_queja", "severidad", "categorias", "texto", "url"])
+                        "es_queja", "naturaleza", "severidad", "categorias", "texto", "url"])
             for r in consultar(qs):
                 w.writerow([celda(x) for x in (r["fecha"], r["fuente"], r["tipo"] or "publicacion", ", ".join(r["bancos"]),
-                            r["cuenta"], r["autor"], r["sentimiento"], "sí" if r["es_queja"] else "no", r["severidad"],
+                            r["cuenta"], r["autor"], r["sentimiento"], "sí" if r["es_queja"] else "no", r["naturaleza"], r["severidad"],
                             ", ".join(r["categorias"]), r["texto"], r["url"])])
             return self._send("﻿" + buf.getvalue(), "text/csv; charset=utf-8",
                               extra={"Content-Disposition": "attachment; filename=monitor_banca_peru.csv"})
@@ -16821,18 +16859,18 @@ def _hora(dt):
 
 
 def _inicio_conteos(ref, dias=14, desde=None):
-    """Usuarios distintos por (entidad, paso): quejas, críticas (negativo sin queja), por tema del reporte y notas de
+    """Usuarios distintos por (entidad, paso): quejas, críticas (negativo sin queja y reacciones a noticias), por tema del reporte y notas de
     prensa negativas. Paso 0 = la ventana [desde, ref]; paso k = la misma ventana k pasos antes (paso = 1 día, o el
     largo de la ventana si es mayor), para comparar con lo normal a la misma hora. Sin desde: días de 24 h hacia atrás."""
     desde = desde or ref - timedelta(days=1)
     paso = max(timedelta(days=1), ref - desde)
     with _db_lock, db() as con:
-        filas = con.execute("SELECT bancos, autor, id, fecha, es_queja, sentimiento, categorias, meta, texto FROM items "
+        filas = con.execute(f"SELECT bancos, autor, id, fecha, {NAT_SQL}, sentimiento, categorias, meta, texto FROM items "
                             "WHERE oculto = 0 AND fecha >= ? AND fecha <= ?",
                             (iso(ref - paso * dias), iso(ref))).fetchall()
     c = {}
-    for bancos, autor, iid, fecha, es_q, sent, cats, meta, texto in filas:
-        meta = meta or ""
+    for bancos, autor, iid, fecha, nat, sent, cats, meta, texto in filas:
+        meta, es_q = meta or "", nat == "queja"
         if '"tipo": "post_oficial"' in meta or '"tipo": "oficial"' in meta or '"tipo": "alerta_ciber"' in meta:
             continue
         try:
@@ -16843,6 +16881,8 @@ def _inicio_conteos(ref, dias=14, desde=None):
         if not 0 <= d < dias or fd < desde - paso * d:
             continue
         noticia = '"tipo": "noticia"' in meta
+        if nat == "noticia" and not noticia:
+            continue  # videos, titulares y publicaciones de medios en redes: difusión, ni cliente afectado ni crítica
         a = (autor or iid).lower()
         fallan = set(_bancos_de({"bancos": bancos, "texto": texto, "es_queja": es_q, "categorias": cats}))
         for b in json.loads(bancos or "[]"):
@@ -16916,7 +16956,7 @@ def _inicio_reputacion(b, cont, casos, sin_fuentes, ref, per="en 24 h"):
     alza = _flecha(cr[0], normal) == "↑"
     if alza:
         doble = cr[0] >= 2 * max(normal, 3)
-        if doble and prensa >= 3:
+        if doble and prensa >= 3 and cr[0] >= 10:  # con menos de 10 usuarios no llega a rojo
             celdas.append(_celda("cri", "Críticas y prensa negativa", f"{cr[0]} usuarios críticos {per} (normal {normal}) y {prensa} notas negativas", "analisis"))
         else:
             celdas.append(_celda("ale" if doble else "vig", "Críticas muy sobre lo normal" if doble else "Críticas sobre lo normal",
