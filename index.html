@@ -108,7 +108,7 @@ body[data-vista="sistema"] .grid .col{display:contents}
 #infost th:not(:first-child),#infost td:not(:first-child){padding-left:10px}
 #ciber,#ciber-pie{overflow-wrap:anywhere}
 .solo-movil{display:none}
-@media(max-width:600px){header{position:static}.solo-movil{display:inline-block}.filters.plegado .frow:not(:first-of-type){display:none}}
+@media(max-width:640px){header{position:static}.solo-movil{display:inline-block}.filters.plegado .frow:not(:first-of-type){display:none}}
 .legend i{font-style:normal}.legend .lin::before{content:"";display:inline-block;width:18px;border-top:2px dashed var(--ink2);margin-right:5px;vertical-align:3px}
 .legend .lin.umb::before{border-top:2px dotted var(--ink)}.legend .noche::before{content:"";display:inline-block;width:12px;height:10px;background:var(--chip);border:1px solid var(--line);margin-right:5px;vertical-align:-1px}.legend .mk::before{content:"▲";font-size:9px;margin-right:4px;color:var(--ink)}
 #serie-nota{font-size:12px;color:var(--ink2);margin-top:4px}
@@ -244,10 +244,45 @@ body:not([data-vista="inicio"]) #sec-inicio{display:none}
 .ini-prov{display:flex;gap:8px;align-items:flex-start;padding:4px 0}.ini-prov .m{font-size:11.5px;color:var(--ink2)}
 .ini-verdes{font-size:12px;color:var(--ink2);padding:4px 0;display:flex;gap:8px;align-items:center}
 .ini-ley{display:flex;gap:12px;flex-wrap:wrap;font-size:11.5px;color:var(--ink2);margin-top:6px}
-.ini-ley span{display:flex;gap:5px;align-items:center}.ini-ley .luz{width:16px;height:16px;font-size:10px}
+.ini-ley span:not(.luz){display:flex;gap:5px;align-items:center}.ini-ley .luz{width:16px;height:16px;font-size:10px}
 #ini-mapa path{stroke:var(--surface);stroke-width:1;cursor:pointer}#ini-mapa path:hover{stroke:var(--ink);stroke-width:1.5}
 .ini-mapa{display:grid;grid-template-columns:minmax(0,1fr) 160px;gap:8px;align-items:start}
 .ini-deps{max-height:390px;overflow:auto}.ini-deps div{font-size:12px;padding:3px 0;display:flex;gap:6px;align-items:center}
+.ini-mas,.ini-cd{display:none}
+/* INICIO en el celular: primero qué atender, luego el semáforo en tarjetas (sin desplazamiento lateral) */
+@media (max-width:640px){
+  .cab-mas{display:none!important}header.abierta .cab-mas{display:inline-flex!important}header.abierta label.cab-mas{width:100%;align-items:center;gap:8px;min-height:40px}
+  header{padding:8px 14px;gap:8px}header:not(.abierta){flex-wrap:nowrap}header>div:first-child{min-width:0;flex:1}header:not(.abierta)>div:last-child{flex-wrap:nowrap!important}
+  h1{font-size:16px}#chat-btn{font-size:0;width:48px;height:48px;padding:0}#chat-btn::before{content:"💬";font-size:21px}
+  #sec-inicio h2>.sub{text-transform:none;letter-spacing:0;font-weight:400}
+  header button{min-height:40px;min-width:40px}#estado{font-size:11.5px}
+  .vistas{margin-bottom:10px}.vistas button{padding:12px}
+  body[data-vista="inicio"] .wrap{padding:8px 12px 84px}
+  #sec-inicio,.ini-f2,.ini-f3{gap:10px}#sec-inicio .card{padding:12px;min-width:0}
+  #sec-inicio h2{flex-wrap:wrap;gap:2px 8px}
+  .ini-per{width:100%;margin-top:8px;gap:6px}.ini-per button{flex:1;min-height:40px;font-size:13px;padding:4px 6px;white-space:nowrap}
+  .ini-per input{flex:1 1 100%;min-height:40px;font-size:16px}
+  .ini-kpis{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}.ini-kpi{min-width:0;padding:7px 9px}.ini-kpi b{font-size:20px}.ini-kpi .sub{font-size:11px;line-height:1.25;display:block}
+  .ini-frase{font-size:14px}.ini-frase>div{align-items:flex-start}
+  .ini-fuente:not(.mal){display:none}
+  .ini-f2>:last-child{order:-1}
+  .ini-item{padding:10px;min-height:48px}.ini-item .q{font-size:14px}.ini-item .a{font-size:13px}
+  .ini-at:not(.todo)>.ini-item:nth-child(n+5){display:none}.ini-mas:not([hidden]){display:block;width:100%;min-height:44px;margin-top:8px}
+  .ini-tabla{overflow:visible}
+  #sec-inicio .ini-tabla table,#sec-inicio .ini-tabla tbody{display:block}#sec-inicio .ini-tabla thead{display:none}
+  #sec-inicio .ini-tabla tr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 8px;padding:10px 0;border-top:1px solid var(--line)}
+  #sec-inicio .ini-tabla td{display:block;padding:0;border:0;background:none;grid-column:1/-1}
+  #sec-inicio .ini-tabla td.ini-ent{grid-column:1;font-size:15px}#sec-inicio .ini-tabla td.ini-h7{grid-column:2;grid-row:1;align-self:center}
+  #sec-inicio .ini-tabla td:has(.luz.ok),#sec-inicio .ini-tabla td:has(.luz.na){display:none}
+  #sec-inicio .ini-tabla tr.g{padding:14px 0 6px}#sec-inicio .ini-tabla tr.g+tr{border-top:0;padding-top:4px}
+  #sec-inicio .ini-tabla tr.sis,#sec-inicio .ini-tabla tr.sis td{background:var(--chip)}#sec-inicio .ini-tabla tr.sis{border:0;border-radius:8px;padding:10px}
+  #sec-inicio .ini-tabla tr.vd td:has(.luz){display:block}#sec-inicio .ini-tabla tr.vd{padding:4px 0 8px;border-top:0}
+  #sec-inicio .ini-tabla tr.sis .ini-h7{display:none}
+  .ini-cd{display:block;font-size:11px;color:var(--muted);font-weight:400}
+  .ini-cambio{white-space:normal}.ini-sem{padding:6px 0;min-height:40px}.ini-sem .n{font-size:13px}.ini-sem .m{font-size:12.5px;-webkit-line-clamp:3}
+  .ini-verdes,.ini-prov .m{font-size:13px}.ini-tema{grid-template-columns:24px minmax(0,1fr) 84px 32px;min-height:44px}.ini-tema svg{width:84px}
+  .ini-mapa{grid-template-columns:minmax(0,1fr)}#ini-mapa{display:block;max-height:300px;width:100%}.ini-deps{max-height:none}.ini-deps div{font-size:13px;padding:5px 0}
+}
 </style>
 </head>
 <body>
@@ -258,15 +293,16 @@ body:not([data-vista="inicio"]) #sec-inicio{display:none}
   </div>
   <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
     <span class="live" id="live"><i></i>EN VIVO</span>
-    <label class="sub" title="Solo mientras esta página está abierta. Las alertas 24x7 llegan al celular (ntfy) aunque nadie tenga el panel abierto."><input type="checkbox" id="notif"> Avisos en este navegador</label>
-    <a id="csv" href="#"><button>Exportar CSV</button></a>
-    <span class="sub" id="yo"></span>
-    <button id="pausa-global" class="solo-admin" title="Pausar o reanudar todo el monitoreo">⏸ Pausar</button>
+    <label class="sub cab-mas" title="Solo mientras esta página está abierta. Las alertas 24x7 llegan al celular (ntfy) aunque nadie tenga el panel abierto."><input type="checkbox" id="notif"> Avisos en este navegador</label>
+    <a id="csv" class="cab-mas" href="#"><button>Exportar CSV</button></a>
+    <span class="sub cab-mas" id="yo"></span>
+    <button id="pausa-global" class="solo-admin cab-mas" title="Pausar o reanudar todo el monitoreo">⏸ Pausar</button>
     <button id="camp-abrir" title="Notificaciones enviadas al celular" aria-label="Notificaciones enviadas">🔔<span class="camp-n" id="camp-n" hidden></span></button>
-    <button id="rep-abrir" title="Generar un reporte a pedido">📝 Reporte</button>
-    <button id="cfg-abrir" title="Configuración">⚙ Configuración</button>
-    <button class="pri solo-admin" id="refresh">Consultar ahora</button>
-    <button id="salir" title="Cerrar sesión">Salir</button>
+    <button id="rep-abrir" class="cab-mas" title="Generar un reporte a pedido">📝 Reporte</button>
+    <button id="cfg-abrir" class="cab-mas" title="Configuración">⚙ Configuración</button>
+    <button class="pri solo-admin cab-mas" id="refresh">Consultar ahora</button>
+    <button id="salir" class="cab-mas" title="Cerrar sesión">Salir</button>
+    <button id="cab-mas" class="solo-movil" aria-expanded="false" aria-label="Más opciones">☰</button>
   </div>
 </header>
 
@@ -284,10 +320,10 @@ body:not([data-vista="inicio"]) #sec-inicio{display:none}
       <div class="ini-frase" id="ini-frase">Cargando…</div><div class="ini-fuentes" id="ini-fuentes"></div>
     </section>
     <div class="ini-f2">
-      <section class="card"><h2>Semáforo por entidad <span class="sub"><span id="ini-per2">hoy</span> · clic para ver el detalle</span></h2>
+      <section class="card"><h2>Semáforo por entidad <span class="sub"><span id="ini-per2">hoy</span> · toca una celda para ver el detalle</span></h2>
         <div class="ini-tabla"><table><thead><tr><th>Entidad</th><th>Servicios financieros</th><th>Reputación</th><th>Ciberseguridad</th><th>7 días</th></tr></thead><tbody id="ini-matriz"></tbody></table></div>
         <div class="ini-ley" id="ini-ley"></div></section>
-      <section class="card"><h2><span id="ini-at-t">Qué atender ahora</span> <span class="sub">ordenado por gravedad</span></h2><div class="ini-at" id="ini-atender"></div></section>
+      <section class="card"><h2><span id="ini-at-t">Qué atender ahora</span> <span class="sub">ordenado por gravedad</span></h2><div class="ini-at" id="ini-atender"></div><button class="ini-mas" id="ini-at-mas" hidden></button></section>
     </div>
     <div class="ini-f3">
       <section class="card"><h2>Por tema <span class="sub">14 días</span></h2><div id="ini-temas"></div></section>
@@ -1376,28 +1412,30 @@ async function cargarInicio(forzar){
   $('#ini-kpis').innerHTML=[[k.rojo,'en rojo'],[k.alerta,'en alerta'],[k.vigilancia,'en vigilancia'],[k.casos,D.en_vivo?'casos abiertos':'casos vigentes'],[k.fen,'provincias FEN'],...(D.en_vivo?[[k.fuentes_ok+'/'+k.fuentes,'fuentes al día']]:[])]
     .map(([v,t])=>`<div class="ini-kpi"><b>${esc(v)}</b><span class="sub">${t}</span></div>`).join('');
   $('#ini-fuentes').hidden=!D.en_vivo;$('#ini-fuentes').innerHTML=D.fuentes.map(f=>`<span class="ini-fuente${f.ok?'':' mal'}" title="${f.ok?'Al día':'Sin datos desde '+esc(iniHora(f.desde))}">${f.ok?'●':'○'} ${esc(f.nombre)}${f.ok?'':' · caída'}</span>`).join('');
-  const celda=(c,enl)=>`<div class="ini-sem" data-enlace="${esc(c.enlace||enl||'')}" title="${esc(LUZ[c.nivel][1]+': '+c.titulo+(c.motivo?' — '+c.motivo:''))}">${luzH(c.nivel)}<div style="min-width:0"><div class="n">${esc(c.titulo)}</div>${c.motivo&&c.nivel!=='ok'?`<div class="m">${esc(c.motivo)}</div>`:''}</div></div>`;
-  const dims=['servicios','reputacion','ciber'];
-  let h=`<tr class="sis"><td class="ini-ent">Sistema</td>${dims.map(d=>`<td>${celda(D.sistema[d])}</td>`).join('')}<td></td></tr>`;
+  const celda=(c,dim)=>`<div class="ini-sem" data-enlace="${esc(c.enlace||'')}" title="${esc(LUZ[c.nivel][1]+': '+c.titulo+(c.motivo?' — '+c.motivo:''))}">${luzH(c.nivel)}<div style="min-width:0"><span class="ini-cd">${dim}</span><div class="n">${esc(c.titulo)}</div>${c.motivo&&c.nivel!=='ok'?`<div class="m">${esc(c.motivo)}</div>`:''}</div></div>`;
+  const dims=['servicios','reputacion','ciber'],DIM_T={servicios:'Servicios financieros',reputacion:'Reputación',ciber:'Ciberseguridad'};
+  let h=`<tr class="sis"><td class="ini-ent">Sistema</td>${dims.map(d=>`<td>${celda(D.sistema[d],DIM_T[d])}</td>`).join('')}<td class="ini-h7"></td></tr>`;
   const dias=[...Array(7)].map((_,i)=>{const d=new Date();d.setDate(d.getDate()-6+i);return d.toLocaleDateString('es-PE',{weekday:'short',day:'2-digit',month:'2-digit'})});
   for(const g of D.grupos){
     const ents=D.matriz.filter(f=>f.grupo===g).sort((a,b)=>LUZ_ORD.indexOf(a.peor)-LUZ_ORD.indexOf(b.peor));
     if(!ents.length)continue;
     const norm=ents.filter(f=>dims.every(d=>['ok','na'].includes(f[d].nivel))&&!(D.en_vivo&&f.cambio)),otros=ents.filter(f=>!norm.includes(f));
     h+=`<tr class="g"><td colspan="5">${esc(g)}</td></tr>`;
-    if(norm.length)h+=`<tr><td colspan="5"><div class="ini-verdes">${luzH('ok')} <span>${otros.length?'Normal':'Todas normales'}: ${esc(norm.map(f=>f.entidad).join(', '))}</span></div></td></tr>`;
+    if(norm.length)h+=`<tr class="vd"><td colspan="5"><div class="ini-verdes">${luzH('ok')} <span>${otros.length?'Normal':'Todas normales'}: ${esc(norm.map(f=>f.entidad).join(', '))}</span></div></td></tr>`;
     for(const f of otros){
       const c=D.en_vivo?f.cambio:null,sube=c&&(['na','nd','ok','vig','ale','cri'].indexOf(c.a)>['na','nd','ok','vig','ale','cri'].indexOf(c.de));
       const cam=c?`<div class="ini-cambio">${sube?'↑':'↓'} ${DIM_NOM[c.dimension]} a ${LUZ[c.a][1].toLowerCase()} ${esc(iniHora(c.fecha))}</div>`:'';
-      h+=`<tr><td class="ini-ent">${esc(f.entidad)}${cam}</td>${dims.map(d=>`<td>${celda(f[d])}</td>`).join('')}
-        <td><div class="ini-hist">${(f.dias7||[]).map((x,i)=>`<i class="${x||''}" title="${dias[i]}: ${x?LUZ[x][1]:'sin registro'}"></i>`).join('')}</div></td></tr>`;
+      h+=`<tr><td class="ini-ent">${esc(f.entidad)}${cam}</td>${dims.map(d=>`<td>${celda(f[d],DIM_T[d])}</td>`).join('')}
+        <td class="ini-h7"><div class="ini-hist" role="img" aria-label="Últimos 7 días: ${(f.dias7||[]).map(x=>x?LUZ[x][1]:'sin registro').join(', ')}">${(f.dias7||[]).map((x,i)=>`<i class="${x||''}" title="${dias[i]}: ${x?LUZ[x][1]:'sin registro'}"></i>`).join('')}</div></td></tr>`;
     }
   }
   $('#ini-matriz').innerHTML=h;
   $('#ini-ley').innerHTML=['ok','vig','ale','cri','nd','na'].map(x=>`<span>${luzH(x)} ${LUZ[x][1]}</span>`).join('')+'<span class="sub">7 días: peor estado de cada día (gris claro = sin registro)</span>';
   $('#ini-atender').innerHTML=D.atender.length?D.atender.map(a=>`<div class="ini-item" data-enlace="${esc(a.enlace)}"${a.intel?` data-intel="${esc(a.intel)}"`:''}>${luzH(a.nivel)}<div><div class="q">${esc(a.titulo)}</div><div class="a">${esc(a.detalle)}${a.accion?` <b>${esc(a.accion)}</b>`:''}</div></div></div>`).join('')
     :'<div class="sub">Nada que requiera acción ahora.</div>';
-  const chispa=v=>{const w=110,hh=24,m=Math.max(1,...v),y=x=>(hh-3-(x/m)*(hh-6)).toFixed(1);return `<svg width="${w}" height="${hh}" aria-hidden="true"><polyline fill="none" stroke="var(--muted)" stroke-width="1.5" points="${v.map((x,i)=>(i*(w-6)/(v.length-1)+2).toFixed(1)+','+y(x)).join(' ')}"/><circle cx="${w-4}" cy="${y(v[v.length-1])}" r="2.5" fill="var(--ink)"/></svg>`};
+  {const b=$('#ini-at-mas'),n=D.atender.length,L=$('#ini-atender');b.hidden=n<=4;  // solo se ve en el celular
+    const pinta=()=>b.textContent=L.classList.contains('todo')?'Ver menos':`Ver ${n-4} más`;pinta();b.onclick=()=>{L.classList.toggle('todo');pinta()}}
+  const chispa=v=>{const w=110,hh=24,m=Math.max(1,...v),y=x=>(hh-3-(x/m)*(hh-6)).toFixed(1);return `<svg width="${w}" height="${hh}" viewBox="0 0 ${w} ${hh}" preserveAspectRatio="none" aria-hidden="true"><polyline fill="none" stroke="var(--muted)" stroke-width="1.5" points="${v.map((x,i)=>(i*(w-6)/(v.length-1)+2).toFixed(1)+','+y(x)).join(' ')}"/><circle cx="${w-4}" cy="${y(v[v.length-1])}" r="2.5" fill="var(--ink)"/></svg>`};
   $('#ini-temas').innerHTML=D.temas.map(t=>`<div class="ini-tema" title="${esc(t.tema)}: ${LUZ[t.nivel][1]}${t.entidades.length?' — '+esc(t.entidades.join(', ')):''}. Línea: ${esc(t.unidad)} (14 días; hoy ${t.serie[t.serie.length-1]})">${luzH(t.nivel)}<span>${esc(t.tema)}</span>${chispa(t.serie)}<span class="num">${t.n}</span></div>`).join('')
     +'<div class="sub" style="margin-top:6px">Número: entidades afectadas ahora (en FEN, provincias). Línea: volumen diario de 14 días (pasa el cursor para ver la unidad).</div>';
   const cats=[];D.proveedores.forEach(p=>{if(!cats.includes(p.categoria))cats.push(p.categoria)});
@@ -1421,9 +1459,11 @@ async function cargarInicio(forzar){
 document.addEventListener('click',e=>{const el=e.target.closest('#sec-inicio [data-enlace]');if(!el||!el.dataset.enlace)return;
   if(el.dataset.intel){abrirVista('inteligencia');setTimeout(()=>abrirTemaIntel(el.dataset.intel),300)}else abrirVista(el.dataset.enlace);window.scrollTo({top:0})});
 $('#ini-mapa').addEventListener('click',()=>abrirVista('fen'));
+$('#cab-mas').onclick=()=>$('#cab-mas').setAttribute('aria-expanded',document.querySelector('header').classList.toggle('abierta'));
 setInterval(()=>{if(VISTA==='inicio'&&!document.hidden&&INI_P.periodo!=='ayer'&&INI_P.periodo!=='fecha')cargarInicio()},60000);
 function abrirVista(v,guardar=true){if(!['inicio','monitoreo','ciber','inteligencia','analisis','fen','casos','sistema'].includes(v))v='inicio';VISTA=v;document.body.dataset.vista=v;
   document.querySelectorAll('.vistas [role=tab]').forEach(b=>b.setAttribute('aria-selected',b.dataset.vista===v?'true':'false'));
+  {const n=document.querySelector('.vistas'),b=n.querySelector('[aria-selected="true"]');if(b&&n.scrollWidth>n.clientWidth)n.scrollLeft=b.offsetLeft-n.offsetLeft-(n.clientWidth-b.offsetWidth)/2}
   if(guardar){try{localStorage.setItem('monitor.vista',v)}catch(e){}history.replaceState(null,'',v==='inicio'?location.pathname:'#'+v)}
   if(v==='ciber'&&typeof marcarCiberVisto==='function')marcarCiberVisto();
   if(v==='inicio')cargarInicio(true);
